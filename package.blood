@@ -1,7 +1,7 @@
 Package {
     name: "bloodbird"
     version: "0.1.0"
-    caps: [.Env, .Fs]
+    caps: [.Env, .Fs, .Clock]
     src: "src"
     entry: "bloodbird.main"
     deps: [

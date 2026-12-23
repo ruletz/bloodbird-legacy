@@ -1,6 +1,39 @@
 namespace bloodbird
 
 @derive(Copy, Eq, Show)
+pub enum FolderKind {
+    Inbox,
+    Sent,
+    Drafts,
+    Archive,
+    Trash,
+}
+
+pub fn FolderKind.name(f: FolderKind) -> str {
+    match f {
+        .Inbox => "Inbox"
+        .Sent => "Sent"
+        .Drafts => "Drafts"
+        .Archive => "Archive"
+        .Trash => "Trash"
+    }
+}
+
+pub fn FolderKind.file_stem(f: FolderKind) -> str {
+    match f {
+        .Inbox => "Inbox"
+        .Sent => "Sent"
+        .Drafts => "Drafts"
+        .Archive => "Archive"
+        .Trash => "Trash"
+    }
+}
+
+pub fn all_folders() -> [FolderKind; 5] {
+    [.Inbox, .Sent, .Drafts, .Archive, .Trash]
+}
+
+@derive(Copy, Eq, Show, std.Json)
 pub struct Flags {
     seen: bool = false,
     answered: bool = false,
@@ -30,6 +63,10 @@ pub fn Flags.with_flagged(f: Flags, value: bool) -> Flags {
     Flags { flagged: value, ..f }
 }
 
+pub fn Flags.with_answered(f: Flags, value: bool) -> Flags {
+    Flags { answered: value, ..f }
+}
+
 @derive(Eq, Show)
 pub struct Header {
     pub name: str,
@@ -37,16 +74,17 @@ pub struct Header {
 }
 
 pub struct MailMessage {
-    pub id: str,
-    pub folder: str,
+    pub key: str,
+    pub folder: FolderKind,
     pub from: str,
     pub to: str,
+    pub cc: str,
     pub subject: str,
     pub date_header: str,
     pub body: str,
     pub raw: str,
     pub flags: Flags,
-    pub timestamp: i64 = 0,
+    pub has_attachments: bool = false,
 }
 
 pub fn MailMessage.unread(m: MailMessage) -> bool {
@@ -55,11 +93,13 @@ pub fn MailMessage.unread(m: MailMessage) -> bool {
 
 pub fn MailMessage.preview(m: MailMessage) -> str {
     let lines = m.body.lines()
-    if lines.len() > 0u64 {
-        lines[0u64].clone()
-    } else {
-        ""
+    for line in lines {
+        let trimmed = line.trim()
+        if trimmed.len() > 0 {
+            return trimmed.clone()
+        }
     }
+    ""
 }
 
 pub struct FolderSummary {
@@ -75,4 +115,10 @@ test "flags default to unread and can be updated" {
     assert !read.is_unread()
     assert read.flagged
     assert read.seen
+}
+
+test "folder kinds expose names and file stems" {
+    assert FolderKind.Inbox.name() == "Inbox"
+    assert FolderKind.Trash.file_stem() == "Trash"
+    assert all_folders().len() == 5u64
 }

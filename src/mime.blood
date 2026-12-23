@@ -1,0 +1,317 @@
+namespace bloodbird
+
+fn is_hex_digit(b: u8) -> bool {
+    (b >= 48u8 && b <= 57u8) || (b >= 65u8 && b <= 70u8) || (b >= 97u8 && b <= 102u8)
+}
+
+fn hex_value(b: u8) -> u8 {
+    if b >= 48u8 && b <= 57u8 {
+        b - 48u8
+    } else if b >= 65u8 && b <= 70u8 {
+        b - 55u8
+    } else if b >= 97u8 && b <= 102u8 {
+        b - 87u8
+    } else {
+        0u8
+    }
+}
+
+fn utf8_len(b: u8) -> u64 {
+    if b < 128u8 {
+        1u64
+    } else if b >= 240u8 {
+        4u64
+    } else if b >= 224u8 {
+        3u64
+    } else {
+        2u64
+    }
+}
+
+fn push_utf8_at(text: str, at: u64, mut out: str) -> u64 {
+    let n = utf8_len(text.byte(at))
+    let end = if at + n <= text.len() { at + n } else { text.len() }
+    out.push(text[at..end])
+    end
+}
+
+fn percent_byte(text: str, at: u64) -> Option<u8> {
+    if at + 2u64 >= text.len() {
+        return .None
+    }
+    let a = text.byte(at + 1u64)
+    let b = text.byte(at + 2u64)
+    if is_hex_digit(a) && is_hex_digit(b) {
+        .Some(hex_value(a) * 16u8 + hex_value(b))
+    } else {
+        .None
+    }
+}
+
+fn decode_q_word(word: str) -> str {
+    let bytes: Vec<u8> = []
+    let i: u64 = 0
+    while i < word.len() {
+        let b = word.byte(i)
+        if b == 61u8 && i + 2u64 < word.len() {
+            let .Some(decoded) = percent_byte(word, i) else {
+                bytes.push(b)
+                i += 1u64
+                continue
+            }
+            bytes.push(decoded)
+            i += 3u64
+        } else if b == 95u8 {
+            bytes.push(32u8)
+            i += 1u64
+        } else {
+            bytes.push(b)
+            i += 1u64
+        }
+    }
+    std.text.from_utf8_lossy(bytes.view_of())
+}
+
+fn decode_b_word(word: str) -> str {
+    let bytes = std.bytes.of_str(word)
+    let decoded = try {
+        std.enc.base64_decode_vec(bytes.view_of(), std.enc.Base64.Standard)?
+    } catch {
+        std.Malformed { .. } => std.bytes.of_str("")
+    }
+    std.text.from_utf8_lossy(decoded.view_of())
+}
+
+/// Decode RFC 2047 encoded words (UTF-8/Latin-1 bytes, B/Q encodings).
+pub fn decode_encoded_words(text: str) -> str {
+    if !text.contains("=?") {
+        return text.clone()
+    }
+    let out: str = ""
+    let pos: u64 = 0
+    while pos < text.len() {
+        let rest = text[pos..text.len()]
+        let start = try { rest.find("=?")? } catch { NotFound {} => rest.len() }
+        if start >= rest.len() {
+            out.push(rest)
+            break
+        }
+        if start > 0u64 {
+            out.push(rest[0..start])
+        }
+        let after_open = rest[start + 2u64..rest.len()]
+        let q1 = try { after_open.find("?")? } catch { NotFound {} => after_open.len() }
+        if q1 >= after_open.len() {
+            out.push(rest[start..rest.len()])
+            break
+        }
+        let after_charset = after_open[q1 + 1u64..after_open.len()]
+        let q2 = try { after_charset.find("?")? } catch { NotFound {} => after_charset.len() }
+        if q2 >= after_charset.len() || q2 == 0u64 {
+            out.push(rest[start..start + 2u64 + q1])
+            pos += start + 2u64 + q1
+            continue
+        }
+        let encoding = std.text.ascii_upper_str(after_charset[0..q2].clone())
+        let after_enc = after_charset[q2 + 1u64..after_charset.len()]
+        let end = try { after_enc.find("?=")? } catch { NotFound {} => after_enc.len() }
+        if end >= after_enc.len() {
+            out.push(rest[start..rest.len()])
+            break
+        }
+        let word = after_enc[0..end]
+        if !(encoding == "B" || encoding == "Q") {
+            out.push(rest[start..rest.len()])
+            break
+        }
+        let decoded = if encoding == "B" { decode_b_word(word) } else { decode_q_word(word) }
+        out.push(decoded)
+        pos += start + 2u64 + q1 + 1u64 + q2 + 1u64 + end + 2u64
+    }
+    out
+}
+
+pub fn html_to_text(html: str) -> str {
+    let out: str = ""
+    let i: u64 = 0
+    while i < html.len() {
+        let b = html.byte(i)
+        if b == 60u8 {
+            let end = try { html[i..html.len()].find(">")? } catch { NotFound {} => html.len() - i }
+            if end >= html.len() - i {
+                break
+            }
+            let tag = html[i + 1u64..i + end].trim()
+            let lower = std.text.ascii_lower_str(tag)
+            if lower.starts_with("br") || lower.starts_with("/p") || lower.starts_with("/div") || lower.starts_with("/tr") || lower.starts_with("/li") {
+                out.push("\n")
+            } else if lower.starts_with("p") || lower.starts_with("div") {
+                if out.len() > 0u64 && !out.ends_with("\n") {
+                    out.push("\n")
+                }
+            } else if lower.starts_with("li") {
+                if out.len() > 0u64 && !out.ends_with("\n") {
+                    out.push("\n")
+                }
+                out.push("- ")
+            }
+            i += end + 1u64
+        } else {
+            i = push_utf8_at(html, i, mut out)
+        }
+    }
+    out.replace("&nbsp;", " ").replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">")
+        .replace("&quot;", "\"").replace("&#39;", "'")
+}
+
+fn decode_transfer(body: str, encoding: str) -> str {
+    let enc = std.text.ascii_lower_str(encoding.trim())
+    if enc == "base64" {
+        let compact = body.replace("\r", "").replace("\n", "").replace(" ", "")
+        let bytes = std.bytes.of_str(compact)
+        let decoded = try {
+            std.enc.base64_decode_vec(bytes.view_of(), std.enc.Base64.Standard)?
+        } catch {
+            std.Malformed { .. } => std.bytes.of_str(body)
+        }
+        return std.text.from_utf8_lossy(decoded.view_of())
+    }
+    if enc == "quoted-printable" {
+        let normalized = body.replace("\r\n", "\n")
+        let out: str = ""
+        let i: u64 = 0
+        while i < normalized.len() {
+            let b = normalized.byte(i)
+            if b == 61u8 {
+                if i + 1u64 < normalized.len() && normalized.byte(i + 1u64) == 10u8 {
+                    i += 2u64
+                    continue
+                }
+                if i + 2u64 < normalized.len() && normalized.byte(i + 1u64) == 13u8 && normalized.byte(i + 2u64) == 10u8 {
+                    i += 3u64
+                    continue
+                }
+                let .Some(decoded) = percent_byte(normalized, i) else {
+                    i = push_utf8_at(normalized, i, mut out)
+                    continue
+                }
+                out.push(std.text.from_scalar(decoded.to_u32()))
+                i += 3u64
+            } else {
+                i = push_utf8_at(normalized, i, mut out)
+            }
+        }
+        return out
+    }
+    body.clone()
+}
+
+fn boundary_of(content_type: str) -> Option<str> {
+    let lower = std.text.ascii_lower_str(content_type)
+    let idx = try { lower.find("boundary=")? } catch { NotFound {} => return .None }
+    let rest = content_type[idx + 9u64..content_type.len()].trim()
+    if rest.starts_with("\"") {
+        let inner = rest[1u64..rest.len()]
+        let end = try { inner.find("\"")? } catch { NotFound {} => inner.len() }
+        if end > 0u64 {
+            return .Some(inner[0..end].clone())
+        }
+    }
+    let end = try { rest.find(";")? } catch { NotFound {} => rest.len() }
+    let value = rest[0..end].trim()
+    if value.len() > 0u64 { .Some(value.clone()) } else { .None }
+}
+
+fn extract_mime_body(raw: str, depth: u64) -> Option<(str, bool)> {
+    let (headers, body_start) = parse_headers(raw)
+    let body = if body_start < raw.len() { raw[body_start..raw.len()].clone() } else { "" }
+    let content_type = header_value(headers, "Content-Type")
+    let encoding = header_value(headers, "Content-Transfer-Encoding")
+    let lower_ct = std.text.ascii_lower_str(content_type)
+    if lower_ct.starts_with("multipart/") && depth < 4u64 {
+        let .Some(boundary) = boundary_of(content_type) else {
+            return .Some((decode_transfer(body, encoding), false))
+        }
+        let marker = "--${boundary}"
+        let plain: str = ""
+        let html: str = ""
+        let skipped_first = false
+        let done = false
+        for part in body.split(marker) {
+            if done {
+                break
+            }
+            if !skipped_first {
+                skipped_first = true
+                continue
+            }
+            let trimmed = part.trim_start().clone()
+            if trimmed.starts_with("--") {
+                done = true
+                continue
+            }
+            let piece = extract_mime_body(trimmed, depth + 1u64)
+            if piece is .Some(found) {
+                if found.1 {
+                    if html.len() == 0u64 {
+                        html = found.0
+                    }
+                } else if plain.len() == 0u64 {
+                    plain = found.0
+                }
+            }
+        }
+        if plain.len() > 0u64 {
+            return .Some((plain, false))
+        }
+        if html.len() > 0u64 {
+            return .Some((html, true))
+        }
+        return .None
+    }
+    if lower_ct.starts_with("text/html") {
+        let decoded = decode_transfer(body, encoding)
+        return .Some((html_to_text(decoded), true))
+    }
+    if lower_ct.len() == 0u64 || lower_ct.starts_with("text/") {
+        let decoded = decode_transfer(body, encoding)
+        return .Some((decoded, false))
+    }
+    .None
+}
+
+pub fn extract_body_text(raw: str) -> str {
+    let piece = extract_mime_body(raw, 0u64)
+    if piece is .Some(found) {
+        return found.0.trim().clone()
+    }
+    let (_, body_start) = parse_headers(raw)
+    if body_start < raw.len() {
+        raw[body_start..raw.len()].trim().clone()
+    } else {
+        ""
+    }
+}
+
+pub fn has_attachment_hint(raw: str) -> bool {
+    let lower = std.text.ascii_lower_str(raw)
+    lower.contains("content-disposition: attachment") || lower.contains("content-disposition:attachment")
+}
+
+test "encoded words decode Q and B" {
+    assert decode_encoded_words("=?UTF-8?Q?Hello_World?=") == "Hello World"
+    assert decode_encoded_words("=?UTF-8?B?SGVsbG8=?=") == "Hello"
+    assert decode_encoded_words("plain") == "plain"
+}
+
+test "html converts to readable plain text" {
+    let text = html_to_text("<p>Hello <b>world</b></p><p>Line &amp; two</p>")
+    assert text.contains("Hello world")
+    assert text.contains("Line & two")
+}
+
+test "multipart body extraction prefers plain text" {
+    let raw = "From: Alice <alice@example.com>\r\nContent-Type: multipart/alternative; boundary=\"b1\"\r\n\r\n--b1\r\nContent-Type: text/plain\r\n\r\nPlain body\r\n--b1\r\nContent-Type: text/html\r\n\r\n<p>HTML body</p>\r\n--b1--\r\n"
+    assert extract_body_text(raw) == "Plain body"
+    assert has_attachment_hint("Content-Type: text/plain\r\nContent-Disposition: attachment; filename=\"a.txt\"\r\n\r\nx")
+}

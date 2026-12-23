@@ -32,7 +32,7 @@ fn parse_headers(raw: str) -> (Vec<Header>, u64) {
             if name.len() > 0 {
                 append_header(mut headers, name, value)
             }
-            let next = if end < raw.len() { end + 1 } else { end }
+            let next = if end < raw.len() { end + 1u64 } else { end }
             body_start = next
             break
         }
@@ -48,7 +48,7 @@ fn parse_headers(raw: str) -> (Vec<Header>, u64) {
             let colon = try { line.find(":")? } catch { NotFound {} => line.len() }
             if colon < line.len() {
                 name = line[0..colon].trim()
-                value = line[colon + 1..line.len()].trim()
+                value = line[colon + 1u64..line.len()].trim()
             } else {
                 name = ""
                 value = ""
@@ -60,7 +60,7 @@ fn parse_headers(raw: str) -> (Vec<Header>, u64) {
             }
             break
         }
-        pos = end + 1
+        pos = end + 1u64
     }
     (headers, body_start)
 }
@@ -74,30 +74,74 @@ fn header_value(headers: [Header], key: str) -> str {
     ""
 }
 
-fn parse_message(raw: str, folder: str, index: u64) -> MailMessage {
-    let (headers, body_start) = parse_headers(raw)
-    let body = if body_start < raw.len() {
-        raw[body_start..raw.len()].trim()
-    } else {
-        ""
+fn parse_hex_bits(text: str) -> u64 {
+    let out: u64 = 0
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        let digit: i64 = if b >= 48u8 && b <= 57u8 {
+            (b - 48u8).to_i64()
+        } else if b >= 65u8 && b <= 70u8 {
+            (b - 55u8).to_i64()
+        } else if b >= 97u8 && b <= 102u8 {
+            (b - 87u8).to_i64()
+        } else {
+            -1i64
+        }
+        if digit >= 0i64 {
+            out = out * 16u64 + digit.to_u64()
+        }
     }
-    let id = "msg-${index}"
+    out
+}
+
+fn flags_from_status(status: str) -> Flags {
+    let bits = parse_hex_bits(status.trim())
+    let flags = Flags.none()
+    flags = flags.with_seen((bits & 0x0001u64) != 0u64)
+    flags = flags.with_answered((bits & 0x0002u64) != 0u64)
+    flags = flags.with_flagged((bits & 0x0004u64) != 0u64)
+    flags.deleted = (bits & 0x0008u64) != 0u64
+    flags
+}
+
+fn message_key(raw: str, message_id: str, folder: FolderKind, index: u64) -> str {
+    let mid = message_id.trim()
+    if mid.len() > 0u64 {
+        return mid.replace("<", "").replace(">", "")
+    }
+    let bytes = std.bytes.of_str(raw)
+    let hash = std.hash.fnv1a(bytes.view_of())
+    "${folder.name()}-${index}-${hash}"
+}
+
+fn parse_message(raw: str, folder: FolderKind, index: u64) -> MailMessage {
+    let (headers, _body_start) = parse_headers(raw)
+    let message_id = header_value(headers, "Message-ID")
+    let key = message_key(raw, message_id, folder, index)
+    let from_raw = header_value(headers, "From")
+    let to_raw = header_value(headers, "To")
+    let cc_raw = header_value(headers, "Cc")
+    let subject_raw = header_value(headers, "Subject")
+    let date_header = header_value(headers, "Date")
+    let status = header_value(headers, "X-Mozilla-Status")
+    let body = extract_body_text(raw)
     MailMessage {
-        id
-        folder: folder.clone()
-        from: header_value(headers, "From")
-        to: header_value(headers, "To")
-        subject: header_value(headers, "Subject")
-        date_header: header_value(headers, "Date")
+        key
+        folder
+        from: decode_encoded_words(from_raw)
+        to: decode_encoded_words(to_raw)
+        cc: decode_encoded_words(cc_raw)
+        subject: decode_encoded_words(subject_raw)
+        date_header
         body
         raw: raw.clone()
-        flags: Flags.none()
-        timestamp: 0
+        flags: flags_from_status(status)
+        has_attachments: has_attachment_hint(raw)
     }
 }
 
 /// Split a Thunderbird-style mbox into raw RFC 5322 messages. `From ` separator
-/// lines are removed, CRLF is normalized to LF, and `>From ` body escaping is undone.
+/// lines are removed, CRLF is normalized to LF, and `>From ` escaping is undone.
 pub fn split_mbox_messages(text: str) -> Vec<str> {
     let out: Vec<str> = []
     let current: str = ""
@@ -109,17 +153,17 @@ pub fn split_mbox_messages(text: str) -> Vec<str> {
         let line = without_cr(text, pos, end)
         let is_separator = line.starts_with("From ") && (!in_message || previous_blank)
         if is_separator {
-            if in_message && current.len() > 0 {
+            if in_message && current.len() > 0u64 {
                 out.push(current.clone())
             }
             current = ""
             in_message = true
         } else if in_message {
-            if current.len() > 0 {
+            if current.len() > 0u64 {
                 current.push("\n")
             }
             if line.starts_with(">From ") {
-                current.push(line[1..line.len()])
+                current.push(line[1u64..line.len()])
             } else {
                 current.push(line)
             }
@@ -127,22 +171,22 @@ pub fn split_mbox_messages(text: str) -> Vec<str> {
         if end >= text.len() {
             break
         }
-        previous_blank = line.len() == 0
-        pos = end + 1
+        previous_blank = line.len() == 0u64
+        pos = end + 1u64
     }
-    if in_message && current.len() > 0 {
+    if in_message && current.len() > 0u64 {
         out.push(current)
     }
     out
 }
 
-pub fn parse_mbox(text: str, folder: str) -> Vec<MailMessage> {
+pub fn parse_mbox(text: str, folder: FolderKind) -> Vec<MailMessage> {
     let messages: Vec<MailMessage> = []
     let raws = split_mbox_messages(text)
     let i: u64 = 0
     for raw in raws {
         messages.push(parse_message(raw, folder, i))
-        i += 1
+        i += 1u64
     }
     messages
 }
@@ -168,19 +212,19 @@ pub fn write_mbox(messages: [MailMessage]) -> str {
     out
 }
 
-pub fn folder_summary(messages: [MailMessage], folder: str) -> FolderSummary {
+pub fn folder_summary(messages: [MailMessage], folder_name: str) -> FolderSummary {
     let unread: u64 = 0
     for m in messages {
         if m.flags.is_unread() {
-            unread += 1
+            unread += 1u64
         }
     }
-    FolderSummary { name: folder.clone(), total: messages.len(), unread }
+    FolderSummary { name: folder_name.clone(), total: messages.len(), unread }
 }
 
 test "mbox parses folded headers, bodies and separators" {
     let mbox = "From alice@example.com Mon Jan  1 00:00:00 2024\nFrom: Alice <alice@example.com>\nTo: Bob <bob@example.com>\nSubject: Hello\n folded subject\nDate: Mon, 1 Jan 2024 00:00:00 +0000\n\nLine one\n>From escaped body\n\nFrom bob@example.com Tue Jan  2 00:00:00 2024\nFrom: Bob <bob@example.com>\nTo: Alice <alice@example.com>\nSubject: Re: Hello\n\nSecond body\n"
-    let messages = parse_mbox(mbox, "Inbox")
+    let messages = parse_mbox(mbox, .Inbox)
     assert messages.len() == 2u64
     assert messages[0u64].from == "Alice <alice@example.com>"
     assert messages[0u64].subject == "Hello folded subject"
@@ -192,10 +236,18 @@ test "mbox parses folded headers, bodies and separators" {
 
 test "mbox export re-escapes From lines and roundtrips" {
     let original = "From - Thu Jan  1 00:00:00 1970\nFrom: Alice <alice@example.com>\nSubject: Test\n\nBody\nFrom body line\n\n"
-    let parsed = parse_mbox(original, "Inbox")
+    let parsed = parse_mbox(original, .Inbox)
     let exported = write_mbox(parsed)
-    let reparsed = parse_mbox(exported, "Inbox")
+    let reparsed = parse_mbox(exported, .Inbox)
     assert reparsed.len() == 1u64
     assert reparsed[0u64].subject == "Test"
     assert reparsed[0u64].body == "Body\nFrom body line"
+}
+
+test "Thunderbird X-Mozilla-Status maps read and star flags" {
+    let raw = "From - Thu Jan  1 00:00:00 1970\nFrom: A <a@example.com>\nSubject: Status\nX-Mozilla-Status: 0005\n\nBody\n"
+    let messages = parse_mbox(raw, .Inbox)
+    assert messages[0u64].flags.seen
+    assert messages[0u64].flags.flagged
+    assert !messages[0u64].flags.is_unread()
 }

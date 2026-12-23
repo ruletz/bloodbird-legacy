@@ -1,14 +1,43 @@
 namespace bloodbird
 
 pub fn main() -> u8 {
-    provide { std.sys.SystemEnv, std.sys.SystemFs, ui.WindowHost } {
-        let state = AppState.load()
-        ui.app.run("Bloodbird", 1280.0, 800.0, move state, draw, on)
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, ui.WindowHost } {
+        let state = AppState.start()
+        let r = ui.app.Runner.open<ui.app.Main, Msg>()
+        defer r.close()
+        let running = true
+        while running {
+            let ok = r.next(
+                mut state,
+                { _s, mut sh => {
+                    sh.window(ui.app.MAIN, "Bloodbird", 1280.0, 800.0)
+                } },
+                { _w, s, mut v => { draw(s, mut v) } },
+                { mut s, move m, mut cmds => { on(mut s, move m, mut cmds) } },
+            )
+            if state.pending_reload {
+                state.pending_reload = false
+                state.reload_from_disk()
+                r.invalidate(ui.app.MAIN)
+            }
+            if state.pending_import.len() > 0u64 {
+                let path = state.pending_import.clone()
+                state.pending_import = ""
+                state.import_file(path)
+                r.invalidate(ui.app.MAIN)
+            }
+            if state.dirty {
+                state.dirty = false
+                let _ = MailStore.persist(state.store)
+            }
+            running = ok
+        }
+        0u8
     }
 }
 
-test "demo mailbox parses into messages" {
-    let state = AppState.demo()
-    assert state.messages.len() == 3u64
-    assert state.messages[0u64].subject == "Welcome to Bloodbird"
+test "welcome mailbox parses into messages" {
+    let messages = parse_mbox(WELCOME_MBOX, .Inbox)
+    assert messages.len() == 3u64
+    assert messages[0u64].subject == "Welcome to Bloodbird"
 }

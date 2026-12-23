@@ -1,0 +1,214 @@
+namespace bloodbird
+
+const WELCOME_MBOX: str = "From alice@example.com Mon Jan  1 00:00:00 2024\nFrom: Alice <alice@example.com>\nTo: You <you@example.com>\nSubject: Welcome to Bloodbird\nDate: Mon, 1 Jan 2024 09:00:00 +0000\n\nWelcome to Bloodbird, a native mail client written in Blood.\n\nYour mail is stored as Thunderbird-compatible mbox files in the Bloodbird profile folder. Use Settings to see the profile path or import an existing mbox file.\n\nFrom bob@example.com Tue Jan  2 00:00:00 2024\nFrom: Bob <bob@example.com>\nTo: You <you@example.com>\nSubject: Local mail storage\nDate: Tue, 2 Jan 2024 10:30:00 +0000\n\nInbox, Sent, Drafts, Archive and Trash live as separate .mbox files under Mail/.\nFlags (read, starred, replied) are saved in a companion flags.json sidecar so the mbox files stay standard and readable by Thunderbird.\n\nFrom carol@example.com Wed Jan  3 00:00:00 2024\nFrom: Carol <carol@example.com>\nTo: You <you@example.com>\nSubject: Compose and search\nDate: Wed, 3 Jan 2024 14:15:00 +0000\n\nTry the search box, select folders on the left, star or archive a message, or compose a new message. Sent mail is saved locally to Sent.mbox.\n"
+
+@derive(std.Json, Eq, Show)
+pub struct FlagEntry {
+    pub key: str
+    pub seen: bool = false
+    pub answered: bool = false
+    pub flagged: bool = false
+    pub deleted: bool = false
+    pub draft: bool = false
+    pub junk: bool = false
+}
+
+@derive(std.Json, Eq, Show)
+pub struct FlagFile {
+    pub entries: Vec<FlagEntry> = []
+}
+
+pub struct MailStore {
+    pub profile_dir: str
+    pub settings: Settings
+    pub messages: Vec<MailMessage>
+}
+
+pub fn default_profile_dir() -> str needs { std.sys.Env } {
+    let explicit = std.sys.Env.var("BLOODBIRD_PROFILE") ?? ""
+    if explicit.len() > 0u64 {
+        return explicit
+    }
+    let local = std.sys.Env.var("LOCALAPPDATA") ?? ""
+    if local.len() > 0u64 {
+        return std.path.join(local, "Bloodbird")
+    }
+    let home = std.sys.Env.var("HOME") ?? "."
+    std.path.join(home, ".bloodbird")
+}
+
+fn mail_path(profile_dir: str, file_name: str) -> str {
+    std.path.join(std.path.join(profile_dir, "Mail"), file_name)
+}
+
+fn ensure_dir(path: str) needs { std.sys.Fs } {
+    let exists = try { std.sys.Fs.exists(path)? } catch { std.sys.IoError { .. } => true }
+    if !exists {
+        let _ = try { std.sys.Fs.create_dir(path)? } catch { std.sys.IoError { .. } => () }
+    }
+}
+
+fn flags_file_key(folder: FolderKind, key: str) -> str {
+    "${folder.name()}:${key}"
+}
+
+fn read_flag_entries(profile_dir: str) -> Vec<FlagEntry> needs { std.sys.Fs } {
+    let path = mail_path(profile_dir, "flags.json")
+    let text = try { std.sys.Fs.read_text(path)? } catch {
+        std.sys.IoError { .. } => "",
+        Malformed { .. } => "",
+    }
+    if text.len() == 0u64 {
+        return []
+    }
+    let file = try { std.json.decode<FlagFile>(text)? } catch { std.json.Bad { .. } => FlagFile {} }
+    file.entries
+}
+
+fn find_flag_entry(entries: [FlagEntry], key: str) -> Option<Flags> {
+    for entry in entries {
+        if entry.key == key {
+            return .Some(Flags {
+                seen: entry.seen,
+                answered: entry.answered,
+                flagged: entry.flagged,
+                deleted: entry.deleted,
+                draft: entry.draft,
+                junk: entry.junk,
+            })
+        }
+    }
+    .None
+}
+
+fn folder_file_text(messages: [MailMessage], folder: FolderKind) -> str {
+    let out: str = ""
+    for m in messages {
+        if m.folder == folder {
+            out.push("From - Thu Jan  1 00:00:00 1970\n")
+            for line in m.raw.lines() {
+                if line.starts_with("From ") {
+                    out.push(">")
+                }
+                out.push(line)
+                out.push("\n")
+            }
+            out.push("\n")
+        }
+    }
+    out
+}
+
+pub fn MailStore.load() -> MailStore needs { std.sys.Env, std.sys.Fs } {
+    let profile_dir = default_profile_dir()
+    ensure_dir(profile_dir)
+    let mail_dir = std.path.join(profile_dir, "Mail")
+    ensure_dir(mail_dir)
+    let settings = Profile.load(profile_dir).settings
+    let entries = read_flag_entries(profile_dir)
+    let messages: Vec<MailMessage> = []
+    for kind in all_folders() {
+        let path = mail_path(profile_dir, "${kind.file_stem()}.mbox")
+        let text = try { std.sys.Fs.read_text(path)? } catch {
+            std.sys.IoError { .. } => "",
+            Malformed { .. } => "",
+        }
+        if text.len() == 0u64 {
+            continue
+        }
+        let parsed = parse_mbox(text, kind)
+        let i: u64 = 0
+        while i < parsed.len() {
+            let key = flags_file_key(kind, parsed[i].key)
+            if find_flag_entry(entries, key) is .Some(overrides) {
+                parsed[i].flags = overrides
+            }
+            i += 1u64
+        }
+        for m in move parsed {
+            messages.push(m)
+        }
+    }
+    if messages.len() == 0u64 {
+        let seeded = parse_mbox(WELCOME_MBOX, .Inbox)
+        for m in move seeded {
+            messages.push(m)
+        }
+    }
+    let store = MailStore { profile_dir, settings, messages }
+    let _ = MailStore.persist(store)
+    store
+}
+
+pub fn MailStore.persist(store: MailStore) needs { std.sys.Fs } {
+    let mail_dir = std.path.join(store.profile_dir, "Mail")
+    ensure_dir(store.profile_dir)
+    ensure_dir(mail_dir)
+    let entries: Vec<FlagEntry> = []
+    for m in store.messages {
+        entries.push(FlagEntry {
+            key: flags_file_key(m.folder, m.key)
+            seen: m.flags.seen
+            answered: m.flags.answered
+            flagged: m.flags.flagged
+            deleted: m.flags.deleted
+            draft: m.flags.draft
+            junk: m.flags.junk
+        })
+    }
+    for kind in all_folders() {
+        let path = mail_path(store.profile_dir, "${kind.file_stem()}.mbox")
+        let text = folder_file_text(store.messages, kind)
+        let _ = try { std.sys.write_text(path, text)? } catch { std.sys.IoError { .. } => () }
+    }
+    let flags_json = std.json.encode(FlagFile { entries })
+    let _ = try { std.sys.write_text(mail_path(store.profile_dir, "flags.json"), flags_json)? } catch {
+        std.sys.IoError { .. } => ()
+    }
+    let profile = Profile { path: store.profile_dir.clone(), settings: store.settings.clone() }
+    let _ = try { Profile.save(profile)? } catch { std.sys.IoError { .. } => () }
+}
+
+pub fn MailStore.folder_count(store: MailStore, folder: FolderKind) -> (u64, u64) {
+    let total: u64 = 0
+    let unread: u64 = 0
+    for m in store.messages {
+        if m.folder == folder {
+            total += 1u64
+            if m.flags.is_unread() {
+                unread += 1u64
+            }
+        }
+    }
+    (total, unread)
+}
+
+pub fn MailStore.find_index(store: MailStore, folder: FolderKind, key: str) -> Option<u64> {
+    let i: u64 = 0
+    while i < store.messages.len() {
+        if store.messages[i].folder == folder && store.messages[i].key == key {
+            return .Some(i)
+        }
+        i += 1u64
+    }
+    .None
+}
+
+test "flags JSON roundtrip" {
+    let entry = FlagEntry { key: "Inbox:abc", seen: true, flagged: true }
+    let encoded = std.json.encode(FlagFile { entries: [entry] })
+    let decoded = try { std.json.decode<FlagFile>(encoded)? } catch { std.json.Bad { .. } => FlagFile {} }
+    assert decoded.entries.len() == 1u64
+    assert decoded.entries[0u64].flagged
+}
+
+test "folder mbox export only includes requested folder" {
+    let mbox = "From - Thu Jan  1 00:00:00 1970\nFrom: A <a@example.com>\nSubject: One\n\nBody\n"
+    let inbox = parse_mbox(mbox, .Inbox)
+    let messages: Vec<MailMessage> = []
+    for m in move inbox {
+        messages.push(m)
+    }
+    let sent = folder_file_text(messages, .Sent)
+    assert sent.len() == 0u64
+}

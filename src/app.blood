@@ -1,57 +1,437 @@
 namespace bloodbird
 
-const DEMO_MAIL: str = "From alice@example.com Mon Jan  1 00:00:00 2024\nFrom: Alice <alice@example.com>\nTo: You <you@example.com>\nSubject: Welcome to Bloodbird\nDate: Mon, 1 Jan 2024 09:00:00 +0000\n\nWelcome to Bloodbird, a native mail app written in Blood.\n\nThis first milestone parses Thunderbird-style mbox mail and presents the classic three-pane mail layout: folders, message list and reading pane.\n\nFrom: body lines are escaped safely on export.\n\nFrom bob@example.com Tue Jan  2 00:00:00 2024\nFrom: Bob <bob@example.com>\nTo: You <you@example.com>\nSubject: Design parity notes\nDate: Tue, 2 Jan 2024 10:30:00 +0000\n\nThe desktop shell uses Blood's native GPU UI toolkit.\n\nNext milestones: MIME and attachments, IMAP/POP3/SMTP sync, local SQLite/Parquet/Mbox stores, encryption, contacts, calendar and compose.\n\nFrom carol@example.com Wed Jan  3 00:00:00 2024\nFrom: Carol <carol@example.com>\nTo: You <you@example.com>\nSubject: Folder and message list\nDate: Wed, 3 Jan 2024 14:15:00 +0000\n\nClick a message row to update the reading pane. Flag changes are applied to the in-memory mailbox model for now and will persist in the storage layer next.\n"
+@derive(Copy, Eq, Show)
+pub enum ViewMode {
+    Mail,
+    Compose,
+    Settings,
+}
 
-@derive(Copy, Eq)
 pub enum Msg {
     Select(u64)
+    SelectFolder { folder: FolderKind }
+    SetQuery { value: str }
+    ClearQuery
     ToggleRead
-    ToggleFlag
+    ToggleStar
+    ArchiveSelected
+    DeleteSelected
+    ReplySelected
+    ForwardSelected
+    NewMessage
+    ComposeTo { value: str }
+    ComposeSubject { value: str }
+    ComposeBody { value: str }
+    SendMessage
+    SaveDraft
+    CancelCompose
+    OpenSettings
+    CloseSettings
+    ToggleMarkRead { value: bool }
+    SetImportPath { value: str }
+    ImportMbox
+    ReloadProfile
+    AccountEmail { value: str }
+    AccountName { value: str }
+    AccountImapHost { value: str }
+    AccountImapPort { value: str }
+    AccountSmtpHost { value: str }
+    AccountSmtpPort { value: str }
+    AccountUsername { value: str }
+    AddAccount
+    RemoveAccount(u64)
     Quit
 }
 
 pub struct AppState {
-    pub folder: str = "Inbox"
-    pub messages: Vec<MailMessage> = []
+    pub store: MailStore
+    pub visible: Vec<u64> = []
+    pub folder: FolderKind = .Inbox
     pub selected: u64 = 0u64
+    pub query: str = ""
+    pub mode: ViewMode = .Mail
+    pub compose_to: str = ""
+    pub compose_subject: str = ""
+    pub compose_body: str = ""
+    pub compose_reply_key: str = ""
+    pub import_path: str = ""
+    pub account_email: str = ""
+    pub account_name: str = ""
+    pub account_imap_host: str = ""
+    pub account_imap_port: str = "993"
+    pub account_smtp_host: str = ""
+    pub account_smtp_port: str = "465"
+    pub account_username: str = ""
+    pub pending_import: str = ""
+    pub pending_reload: bool = false
+    pub next_id: u64 = 1u64
+    pub now_header: str = ""
     pub status: str = "Ready"
+    pub dirty: bool = false
 }
 
-pub fn AppState.demo() -> AppState {
-    AppState { messages: parse_mbox(DEMO_MAIL, "Inbox") }
+pub fn AppState.start() -> AppState needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    let store = MailStore.load()
+    let now = std.time.format_rfc3339(std.sys.Clock.wall())
+    let next_id = store.messages.len() + 1u64
+    let state = AppState {
+        store
+        next_id
+        now_header: now
+        status: "Ready"
+    }
+    state.refresh_visible()
+    state
 }
 
-pub fn AppState.load() -> AppState needs { std.sys.Env, std.sys.Fs } {
-    let configured = std.sys.Env.var("BLOODBIRD_MBOX") ?? ""
-    let exists = try { std.sys.Fs.exists(configured)? } catch { std.sys.IoError { .. } => false }
-    if configured.len() > 0 && exists {
-        let text = try { std.sys.Fs.read_text(configured)? } catch {
-            std.sys.IoError { .. } => "",
-            Malformed { .. } => "",
+fn matches_query(m: MailMessage, query: str) -> bool {
+    let needle = std.text.lower(query.trim())
+    if needle.len() == 0u64 {
+        return true
+    }
+    let hay = std.text.lower("${m.subject}\n${m.from}\n${m.to}\n${m.cc}\n${m.body}")
+    hay.contains(needle)
+}
+
+pub fn AppState.refresh_visible(mut s: AppState) {
+    s.visible.clear()
+    let total = s.store.messages.len()
+    let i: u64 = 0
+    while i < total {
+        let current = s.store.messages[i]
+        let include = current.folder == s.folder && matches_query(current, s.query)
+        if include {
+            s.visible.push(i)
         }
-        if text.len() > 0 {
-            return AppState {
-                folder: "Inbox"
-                messages: parse_mbox(text, "Inbox")
-                selected: 0u64
-                status: "Loaded ${configured}"
+        i += 1u64
+    }
+    if s.visible.len() == 0u64 {
+        s.selected = 0u64
+    } else if s.selected >= s.visible.len() {
+        s.selected = s.visible.len() - 1u64
+    }
+}
+
+fn selected_message_index(s: AppState) -> Option<u64> {
+    if s.selected < s.visible.len() {
+        .Some(s.visible[s.selected])
+    } else {
+        .None
+    }
+}
+
+pub fn AppState.import_file(mut s: AppState, path: str) needs { std.sys.Fs } {
+    let text = try { std.sys.Fs.read_text(path)? } catch {
+        std.sys.IoError { .. } => "",
+        Malformed { .. } => "",
+    }
+    if text.len() == 0u64 {
+        s.status = "Import failed: cannot read ${path}"
+        return
+    }
+    let imported = parse_mbox(text, .Inbox)
+    if imported.len() == 0u64 {
+        s.status = "No messages found in ${path}"
+        return
+    }
+    let added: u64 = 0u64
+    for m in move imported {
+        let existing = MailStore.find_index(s.store, .Inbox, m.key)
+        if existing is .None {
+            s.store.messages.push(m)
+            added += 1u64
+        }
+    }
+    s.store.messages.len()
+    s.folder = .Inbox
+    s.mode = .Mail
+    s.query = ""
+    s.selected = 0u64
+    s.dirty = true
+    s.refresh_visible()
+    s.status = "Imported ${added} message(s) into Inbox"
+}
+
+pub fn AppState.reload_from_disk(mut s: AppState) needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    let fresh = MailStore.load()
+    s.store = move fresh
+    s.refresh_visible()
+    s.dirty = false
+    s.status = "Reloaded profile from disk"
+}
+
+fn compose_message_id(s: AppState) -> str {
+    let seed = "${s.compose_to}|${s.compose_subject}|${s.compose_body}|${s.next_id}"
+    let bytes = std.bytes.of_str(seed)
+    let hash = std.hash.fnv1a(bytes.view_of())
+    "bloodbird-${s.next_id}-${hash}@local"
+}
+
+fn safe_header(value: str) -> str {
+    value.replace("\r", " ").replace("\n", " ").trim().clone()
+}
+
+fn build_composed(s: AppState, folder: FolderKind) -> MailMessage {
+    let mid = compose_message_id(s)
+    let to = safe_header(s.compose_to)
+    let subject = safe_header(s.compose_subject)
+    let body = s.compose_body.clone()
+    let raw = "From: Me <me@bloodbird.local>\nTo: ${to}\nSubject: ${subject}\nDate: ${s.now_header}\nMessage-ID: <${mid}>\nMIME-Version: 1.0\nContent-Type: text/plain; charset=utf-8\n\n${body}\n"
+    let flags = if folder == .Drafts {
+        Flags { seen: true, draft: true }
+    } else {
+        Flags.seen_only()
+    }
+    MailMessage {
+        key: mid
+        folder
+        from: "Me <me@bloodbird.local>"
+        to
+        cc: ""
+        subject
+        date_header: s.now_header.clone()
+        body
+        raw
+        flags
+        has_attachments: false
+    }
+}
+
+fn save_composed(mut s: AppState, folder: FolderKind) {
+    if len_trim(s.compose_to) == 0u64 {
+        s.status = "Add a recipient first"
+        return
+    }
+    let msg = build_composed(s, folder)
+    let reply_key = s.compose_reply_key.clone()
+    s.store.messages.push(msg)
+    s.next_id += 1u64
+    if reply_key.len() > 0u64 {
+        let i: u64 = 0
+        while i < s.store.messages.len() {
+            if s.store.messages[i].key == reply_key {
+                let flags = s.store.messages[i].flags
+                s.store.messages[i].flags = flags.with_answered(true)
+            }
+            i += 1u64
+        }
+    }
+    s.folder = folder
+    s.mode = .Mail
+    s.query = ""
+    s.compose_reply_key = ""
+    s.compose_to = ""
+    s.compose_subject = ""
+    s.compose_body = ""
+    s.dirty = true
+    s.refresh_visible()
+    s.selected = if s.visible.len() > 0u64 { s.visible.len() - 1u64 } else { 0u64 }
+    s.status = if folder == .Drafts { "Draft saved" } else { "Message saved to Sent" }
+}
+
+fn len_trim(text: str) -> u64 {
+    text.trim().len()
+}
+
+fn parse_port(text: str, fallback: u16) -> u16 {
+    try {
+        let n = std.num.parse_u64(text.trim())?
+        if n > 65535u64 { fallback } else { n.to_u16() }
+    } catch {
+        _ => fallback
+    }
+}
+
+fn add_account(mut s: AppState) {
+    let email = safe_header(s.account_email)
+    if email.len() == 0u64 || !email.contains("@") {
+        s.status = "Enter a valid account email"
+        return
+    }
+    let account = AccountConfig {
+        email: email.clone()
+        display_name: safe_header(s.account_name)
+        imap_host: safe_header(s.account_imap_host)
+        imap_port: parse_port(s.account_imap_port, 993u16)
+        smtp_host: safe_header(s.account_smtp_host)
+        smtp_port: parse_port(s.account_smtp_port, 465u16)
+        username: safe_header(s.account_username)
+        password_env: ""
+    }
+    s.store.settings.accounts.push(account)
+    s.account_email = ""
+    s.account_name = ""
+    s.account_imap_host = ""
+    s.account_imap_port = "993"
+    s.account_smtp_host = ""
+    s.account_smtp_port = "465"
+    s.account_username = ""
+    s.dirty = true
+    s.status = "Account saved to settings"
+}
+
+fn open_compose(mut s: AppState, to: str, subject: str, reply_key: str) {
+    s.mode = .Compose
+    s.compose_to = to.clone()
+    s.compose_subject = subject.clone()
+    s.compose_body = ""
+    s.compose_reply_key = reply_key.clone()
+    s.status = "Compose message"
+}
+
+fn on(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    match move msg {
+        .Select(i) => {
+            if i < s.visible.len() {
+                s.selected = i
+                let idx = s.visible[i]
+                let current = s.store.messages[idx]
+                if s.store.settings.mark_read_on_open && current.flags.is_unread() {
+                    let flags = current.flags.with_seen(true)
+                    s.store.messages[idx].flags = flags
+                    s.dirty = true
+                }
+                s.status = "Message ${i + 1u64} of ${s.visible.len()}"
             }
         }
-    }
-    AppState { messages: parse_mbox(DEMO_MAIL, "Inbox") }
-}
-
-fn count_unread(messages: [MailMessage]) -> u64 {
-    let n: u64 = 0
-    for m in messages {
-        if m.flags.is_unread() {
-            n += 1
+        .SelectFolder { folder } => {
+            s.folder = folder
+            s.mode = .Mail
+            s.selected = 0u64
+            s.refresh_visible()
+            s.status = folder.name()
         }
+        .SetQuery { value } => {
+            s.query = value.clone()
+            s.selected = 0u64
+            s.refresh_visible()
+            s.status = if s.query.trim().len() > 0u64 { "Search: ${s.query.trim()}" } else { "Ready" }
+        }
+        .ClearQuery => {
+            s.query = ""
+            s.selected = 0u64
+            s.refresh_visible()
+            s.status = "Ready"
+        }
+        .ToggleRead => {
+            if selected_message_index(s) is .Some(idx) {
+                let flags = s.store.messages[idx].flags
+                s.store.messages[idx].flags = flags.with_seen(flags.is_unread())
+                s.dirty = true
+                s.refresh_visible()
+                s.status = if s.store.messages[idx].flags.seen { "Marked read" } else { "Marked unread" }
+            }
+        }
+        .ToggleStar => {
+            if selected_message_index(s) is .Some(idx) {
+                let flags = s.store.messages[idx].flags
+                s.store.messages[idx].flags = flags.with_flagged(!flags.flagged)
+                s.dirty = true
+                s.status = if s.store.messages[idx].flags.flagged { "Starred" } else { "Unstarred" }
+            }
+        }
+        .ArchiveSelected => {
+            if selected_message_index(s) is .Some(idx) {
+                s.store.messages[idx].folder = .Archive
+                s.dirty = true
+                s.refresh_visible()
+                s.status = "Archived"
+            }
+        }
+        .DeleteSelected => {
+            if selected_message_index(s) is .Some(idx) {
+                if s.store.messages[idx].folder == .Trash {
+                    let _ = try { s.store.messages.remove(idx)?; true } catch { NotFound {} => false }
+                    s.dirty = true
+                    s.refresh_visible()
+                    s.status = "Deleted permanently"
+                } else {
+                    s.store.messages[idx].folder = .Trash
+                    s.dirty = true
+                    s.refresh_visible()
+                    s.status = "Moved to Trash"
+                }
+            }
+        }
+        .ReplySelected => {
+            if selected_message_index(s) is .Some(idx) {
+                let m = s.store.messages[idx]
+                let subj = if std.text.lower(m.subject).starts_with("re:") { m.subject.clone() } else { "Re: ${m.subject}" }
+                open_compose(mut s, m.from.clone(), subj, m.key.clone())
+            }
+        }
+        .ForwardSelected => {
+            if selected_message_index(s) is .Some(idx) {
+                let m = s.store.messages[idx]
+                let subj = if std.text.lower(m.subject).starts_with("fwd:") { m.subject.clone() } else { "Fwd: ${m.subject}" }
+                open_compose(mut s, "", subj, "")
+                s.compose_body = m.body.clone()
+            }
+        }
+        .NewMessage => {
+            open_compose(mut s, "", "", "")
+            s.status = "New message"
+        }
+        .ComposeTo { value } => s.compose_to = value.clone()
+        .ComposeSubject { value } => s.compose_subject = value.clone()
+        .ComposeBody { value } => s.compose_body = value.clone()
+        .SendMessage => save_composed(mut s, .Sent)
+        .SaveDraft => save_composed(mut s, .Drafts)
+        .CancelCompose => {
+            s.mode = .Mail
+            s.compose_to = ""
+            s.compose_subject = ""
+            s.compose_body = ""
+            s.compose_reply_key = ""
+            s.status = "Compose cancelled"
+        }
+        .OpenSettings => {
+            s.mode = .Settings
+            s.status = "Settings"
+        }
+        .CloseSettings => {
+            s.mode = .Mail
+            s.status = "Ready"
+        }
+        .ToggleMarkRead { value } => {
+            s.store.settings.mark_read_on_open = value
+            s.dirty = true
+            s.status = if value { "Mark read on open enabled" } else { "Mark read on open disabled" }
+        }
+        .SetImportPath { value } => s.import_path = value.clone()
+        .ImportMbox => {
+            let path = s.import_path.trim().clone()
+            if path.len() == 0u64 {
+                s.status = "Enter an mbox file path first"
+            } else {
+                s.pending_import = path.clone()
+                s.status = "Importing ${path}"
+            }
+        }
+        .ReloadProfile => {
+            s.pending_reload = true
+            s.status = "Reloading..."
+        }
+        .AccountEmail { value } => s.account_email = value.clone()
+        .AccountName { value } => s.account_name = value.clone()
+        .AccountImapHost { value } => s.account_imap_host = value.clone()
+        .AccountImapPort { value } => s.account_imap_port = value.clone()
+        .AccountSmtpHost { value } => s.account_smtp_host = value.clone()
+        .AccountSmtpPort { value } => s.account_smtp_port = value.clone()
+        .AccountUsername { value } => s.account_username = value.clone()
+        .AddAccount => add_account(mut s)
+        .RemoveAccount(i) => {
+            if i < s.store.settings.accounts.len() {
+                let _ = try { s.store.settings.accounts.remove(i)?; true } catch { NotFound {} => false }
+                s.dirty = true
+                s.status = "Account removed"
+            }
+        }
+        .Quit => cmds.quit()
     }
-    n
 }
 
-fn sidebar_row<Msg>(mut v: ui.View<Msg>, key: str, label: str, active: bool, t: ui.Theme) {
+fn sidebar_row(mut v: ui.View<Msg>, key: str, label: str, active: bool, t: ui.Theme, folder: FolderKind) {
     let bg = if active { ui.Color.from_rgb(0xdfe8f6u32, 1.0) } else { ui.Color.from_rgb(0xedf0f4u32, 1.0) }
     let hover = ui.Color.from_rgb(0xd7e2f2u32, 1.0)
     let st = v.style(ui.Style {
@@ -62,45 +442,109 @@ fn sidebar_row<Msg>(mut v: ui.View<Msg>, key: str, label: str, active: bool, t: 
         font: ui.Font.sized(13.0, if active { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR })
         color: .Some(t.text)
     })
-    v.text(key, label, st)
+    v.row(key, ui.Box { w: .Fill, h: .Fixed(32.0), style: st, align: .Center, gap: 8.0 }) { mut v =>
+        v.on_click(Msg.SelectFolder { folder })
+        v.text("label", label, v.style(ui.Style {
+            font: ui.Font.sized(13.0, if active { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR })
+            color: .Some(t.text)
+        }))
+    }
 }
 
-fn draw(s: AppState, mut v: ui.View<Msg>) {
-    let t = ui.Theme.light()
-    let accent = ui.Color.from_rgb(0x1f6febu32, 1.0)
-    let side_bg = ui.Color.from_rgb(0xedf0f4u32, 1.0)
-    let list_bg = ui.Color.from_rgb(0xffffffu32, 1.0)
-    let reading_bg = ui.Color.from_rgb(0xfbfbfcu32, 1.0)
-    let divider = ui.Color.from_rgb(0xd8dce3u32, 1.0)
-    let selected_bg = ui.Color.from_rgb(0xdce9ffu32, 1.0)
-    let hover_bg = ui.Color.from_rgb(0xf0f4fbu32, 1.0)
-
-    let root = v.style(ui.Style { bg: .Some(reading_bg) })
+fn draw_topbar(s: AppState, mut v: ui.View<Msg>, t: ui.Theme, divider: ui.Color, accent: ui.Color) {
     let top = v.style(ui.Style {
         bg: .Some(ui.Color.from_rgb(0xf3f5f8u32, 1.0))
         border: .Some(divider)
         pad: ui.Insets.xy(14.0, 8.0)
     })
-    let side = v.style(ui.Style {
-        bg: .Some(side_bg)
-        border: .Some(divider)
-        pad: ui.Insets.all(10.0)
-    })
-    let list = v.style(ui.Style {
-        bg: .Some(list_bg)
-        border: .Some(divider)
-    })
-    let reading = v.style(ui.Style {
-        bg: .Some(reading_bg)
-        pad: ui.Insets.all(24.0)
-    })
     let app_title = v.style(ui.Style {
         font: ui.Font.sized(17.0, ui.FACE_SEMIBOLD)
         color: .Some(t.text)
     })
+    let button_style = v.style(ui.Style {
+        bg: .Some(accent)
+        hover_bg: .Some(ui.Color.from_rgb(0x1a5fd0u32, 1.0))
+        color: .Some(ui.Color.from_rgb(0xffffffffu32, 1.0))
+        radius: 6.0
+        pad: ui.Insets.xy(12.0, 6.0)
+        font: ui.Font.sized(12.0, ui.FACE_SEMIBOLD)
+    })
+    let ghost_style = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(0xffffffu32, 1.0))
+        hover_bg: .Some(ui.Color.from_rgb(0xeef2f8u32, 1.0))
+        border: .Some(divider)
+        border_w: 1.0
+        color: .Some(t.text)
+        radius: 6.0
+        pad: ui.Insets.xy(10.0, 6.0)
+        font: ui.Font.sized(12.0, ui.FACE_MEDIUM)
+    })
+    let field_style = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(0xffffffffu32, 1.0))
+        border: .Some(divider)
+        border_w: 1.0
+        radius: 5.0
+        pad: ui.Insets.xy(8.0, 4.0)
+        color: .Some(t.text)
+        font: ui.Font.sized(13.0, ui.FACE_REGULAR)
+    })
+    v.row("topbar", ui.Box { w: .Fill, h: .Fixed(52.0), style: top, align: .Center, gap: 10.0 }) { mut v =>
+        v.text("brand", "Bloodbird", app_title)
+        if s.mode != .Compose {
+            v.button_styled("new-message", "+ New Message", button_style, Msg.NewMessage)
+        }
+        v.spacer("grow", .Fill, .Fixed(1.0))
+        if s.mode == .Mail {
+            v.field("quick-search", "Search", s.query.clone(), ui.FieldSpec { w: .Fixed(280.0), h: .Fixed(30.0), font: .Some(ui.Font.sized(13.0, ui.FACE_REGULAR)), style: field_style }, |move value| .SetQuery { value })
+            if s.query.len() > 0u64 {
+                v.button_styled("clear-search", "Clear", ghost_style, Msg.ClearQuery)
+            }
+        }
+        if s.mode == .Settings {
+            v.button_styled("back-mail", "Back to Mail", ghost_style, Msg.CloseSettings)
+        } else {
+            v.button_styled("settings", "Settings", ghost_style, Msg.OpenSettings)
+        }
+        v.button_styled("quit", "Quit", ghost_style, Msg.Quit)
+    }
+}
+
+fn draw_sidebar(s: AppState, mut v: ui.View<Msg>, t: ui.Theme, divider: ui.Color, accent: ui.Color) {
+    let side = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(0xedf0f4u32, 1.0))
+        border: .Some(divider)
+        pad: ui.Insets.all(10.0)
+    })
     let section = v.style(ui.Style {
         font: ui.Font.sized(11.0, ui.FACE_BOLD)
         color: .Some(t.subtle)
+    })
+    let muted = v.style(ui.Style {
+        font: ui.Font.sized(12.0, ui.FACE_REGULAR)
+        color: .Some(t.muted)
+    })
+    v.col("folders", ui.Box { w: .Fixed(220.0), h: .Fill, style: side, gap: 3.0 }) { mut v =>
+        v.text("folders-title", "FOLDERS", section)
+        for kind in all_folders() {
+            let (total, unread) = s.store.folder_count(kind)
+            let label = if unread > 0u64 {
+                "${kind.name()}  (${unread})"
+            } else if total > 0u64 {
+                "${kind.name()}  (${total})"
+            } else {
+                kind.name()
+            }
+            sidebar_row(mut v, "folder-${kind.name()}", label, s.folder == kind && s.mode == .Mail, t, kind)
+        }
+        v.spacer("side-grow", .Fill, .Fill)
+        v.text("storage", "Mbox storage\nThunderbird-compatible", muted)
+    }
+}
+
+fn draw_list(s: AppState, mut v: ui.View<Msg>, t: ui.Theme, divider: ui.Color, accent: ui.Color) {
+    let list = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(0xffffffffu32, 1.0))
+        border: .Some(divider)
     })
     let list_title = v.style(ui.Style {
         font: ui.Font.sized(15.0, ui.FACE_SEMIBOLD)
@@ -123,6 +567,54 @@ fn draw(s: AppState, mut v: ui.View<Msg>) {
         font: ui.Font.sized(12.0, ui.FACE_REGULAR)
         color: .Some(t.muted)
     })
+    v.col("list", ui.Box { w: .Fixed(520.0), h: .Fill, style: list }) { mut v =>
+        v.text("list-title", s.folder.name(), list_title)
+        v.scroll("messages", ui.Box { w: .Fill, h: .Fill, gap: 0.0 }) { mut v =>
+            if s.visible.len() == 0u64 {
+                v.col("empty-list", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, pad: ui.Insets.all(24.0) }) { mut v =>
+                    v.text("empty-list-text", if s.query.len() > 0u64 { "No messages match your search" } else { "No messages in this folder" }, muted)
+                }
+            }
+            for pos in 0..s.visible.len() {
+                let msg_idx = s.visible[pos]
+                let m = s.store.messages[msg_idx]
+                let is_selected = pos == s.selected
+                let row_style = v.style(ui.Style {
+                    bg: .Some(if is_selected { ui.Color.from_rgb(0xdce9ffu32, 1.0) } else { ui.Color.from_rgb(0xffffffffu32, 1.0) })
+                    hover_bg: .Some(ui.Color.from_rgb(0xf0f4fbu32, 1.0))
+                    pad: ui.Insets.xy(14.0, 9.0)
+                })
+                v.row("row-${pos}", ui.Box { w: .Fill, h: .Fixed(68.0), style: row_style, gap: 10.0, align: .Center }) { mut v =>
+                    v.on_click(Msg.Select(pos))
+                    v.rect("dot", ui.Box {
+                        w: .Fixed(8.0)
+                        h: .Fixed(8.0)
+                        style: v.style(ui.Style {
+                            bg: .Some(if m.flags.is_unread() { accent } else { ui.Color.from_rgb(0xffffffu32, 0.0) })
+                            radius: 4.0
+                        })
+                    })
+                    v.col("row-body", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+                        v.row("from-date", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 8.0 }) { mut v =>
+                            let prefix = if m.flags.flagged { "★ " } else if m.has_attachments { "📎 " } else { "" }
+                            v.text("from", "${prefix}${m.from}", if m.flags.is_unread() { sender_style } else { subject_style })
+                            v.spacer("sp", .Fill, .Fixed(1.0))
+                            v.text("date", m.date_header, muted)
+                        }
+                        v.text("subject", m.subject, if m.flags.is_unread() { sender_style } else { subject_style })
+                        v.text("preview", m.preview(), preview_style)
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn draw_reading(s: AppState, mut v: ui.View<Msg>, t: ui.Theme, divider: ui.Color) {
+    let reading = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(0xfbfbfcu32, 1.0))
+        pad: ui.Insets.all(24.0)
+    })
     let read_title = v.style(ui.Style {
         font: ui.Font.sized(22.0, ui.FACE_SEMIBOLD)
         color: .Some(t.text)
@@ -135,7 +627,158 @@ fn draw(s: AppState, mut v: ui.View<Msg>) {
         font: ui.Font.sized(14.0, ui.FACE_REGULAR)
         color: .Some(t.text)
     })
-    let button_style = v.style(ui.Style {
+    let muted = v.style(ui.Style {
+        font: ui.Font.sized(12.0, ui.FACE_REGULAR)
+        color: .Some(t.muted)
+    })
+    let ghost = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(0xffffffu32, 1.0))
+        hover_bg: .Some(ui.Color.from_rgb(0xeef2f8u32, 1.0))
+        border: .Some(divider)
+        border_w: 1.0
+        color: .Some(t.text)
+        radius: 6.0
+        pad: ui.Insets.xy(9.0, 5.0)
+        font: ui.Font.sized(12.0, ui.FACE_MEDIUM)
+    })
+    v.col("reading", ui.Box { w: .Fill, h: .Fill, style: reading, gap: 12.0 }) { mut v =>
+        if selected_message_index(s) is .Some(idx) {
+            let m = s.store.messages[idx]
+            v.row("reading-toolbar", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 8.0 }) { mut v =>
+                v.button_styled("reply", "Reply", ghost, Msg.ReplySelected)
+                v.button_styled("forward", "Forward", ghost, Msg.ForwardSelected)
+                v.button_styled("read", if m.flags.is_unread() { "Mark read" } else { "Mark unread" }, ghost, Msg.ToggleRead)
+                v.button_styled("star", if m.flags.flagged { "Unstar" } else { "Star" }, ghost, Msg.ToggleStar)
+                v.button_styled("archive", "Archive", ghost, Msg.ArchiveSelected)
+                v.button_styled("delete", if m.folder == .Trash { "Delete forever" } else { "Delete" }, ghost, Msg.DeleteSelected)
+            }
+            v.text("read-subject", m.subject, read_title)
+            v.row("read-meta", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 8.0 }) { mut v =>
+                v.text("read-from", "From: ${m.from}", read_from)
+                v.spacer("sp", .Fill, .Fixed(1.0))
+                v.text("read-date", m.date_header, muted)
+            }
+            v.text("read-to", "To: ${m.to}", muted)
+            if m.cc.len() > 0u64 {
+                v.text("read-cc", "Cc: ${m.cc}", muted)
+            }
+            if m.has_attachments {
+                v.text("read-attachments", "Attachment included", muted)
+            }
+            v.rect("divider", ui.Box { w: .Fill, h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(divider) }) })
+            v.scroll("read-scroll", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                v.text("read-body", m.body, read_body)
+            }
+        } else {
+            v.col("no-selection-pane", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                v.text("no-selection", "Select a message", muted)
+            }
+        }
+    }
+}
+
+fn draw_compose(s: AppState, mut v: ui.View<Msg>, t: ui.Theme, divider: ui.Color, accent: ui.Color) {
+    let page = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(0xfbfbfcu32, 1.0))
+        pad: ui.Insets.all(28.0)
+    })
+    let title_style = v.style(ui.Style {
+        font: ui.Font.sized(20.0, ui.FACE_SEMIBOLD)
+        color: .Some(t.text)
+    })
+    let label_style = v.style(ui.Style {
+        font: ui.Font.sized(12.0, ui.FACE_MEDIUM)
+        color: .Some(t.muted)
+    })
+    let field_style = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(0xffffffffu32, 1.0))
+        border: .Some(divider)
+        border_w: 1.0
+        radius: 5.0
+        pad: ui.Insets.xy(8.0, 5.0)
+        color: .Some(t.text)
+        font: ui.Font.sized(13.0, ui.FACE_REGULAR)
+    })
+    let primary = v.style(ui.Style {
+        bg: .Some(accent)
+        hover_bg: .Some(ui.Color.from_rgb(0x1a5fd0u32, 1.0))
+        color: .Some(ui.Color.from_rgb(0xffffffffu32, 1.0))
+        radius: 6.0
+        pad: ui.Insets.xy(14.0, 7.0)
+        font: ui.Font.sized(12.0, ui.FACE_SEMIBOLD)
+    })
+    let ghost = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(0xffffffu32, 1.0))
+        hover_bg: .Some(ui.Color.from_rgb(0xeef2f8u32, 1.0))
+        border: .Some(divider)
+        border_w: 1.0
+        color: .Some(t.text)
+        radius: 6.0
+        pad: ui.Insets.xy(12.0, 7.0)
+        font: ui.Font.sized(12.0, ui.FACE_MEDIUM)
+    })
+    v.col("compose-page", ui.Box { w: .Fill, h: .Fill, style: page, gap: 14.0 }) { mut v =>
+        v.text("compose-title", if s.compose_reply_key.len() > 0u64 { "Reply" } else { "New Message" }, title_style)
+        v.col("to-field", ui.Box { w: .Fill, h: .Hug, gap: 5.0 }) { mut v =>
+            v.text("to-label", "To", label_style)
+            v.field("compose-to", "To", s.compose_to.clone(), ui.FieldSpec { w: .Fill, h: .Fixed(34.0), font: .Some(ui.Font.sized(13.0, ui.FACE_REGULAR)), style: field_style }, |move value| .ComposeTo { value })
+        }
+        v.col("subject-field", ui.Box { w: .Fill, h: .Hug, gap: 5.0 }) { mut v =>
+            v.text("subject-label", "Subject", label_style)
+            v.field("compose-subject", "Subject", s.compose_subject.clone(), ui.FieldSpec { w: .Fill, h: .Fixed(34.0), font: .Some(ui.Font.sized(13.0, ui.FACE_REGULAR)), style: field_style }, |move value| .ComposeSubject { value })
+        }
+        v.col("body-field", ui.Box { w: .Fill, h: .Fill, gap: 5.0 }) { mut v =>
+            v.text("body-label", "Message", label_style)
+            v.field("compose-body", "Message", s.compose_body.clone(), ui.FieldSpec { w: .Fill, h: .Fill, font: .Some(ui.Font.sized(14.0, ui.FACE_REGULAR)), style: field_style }, |move value| .ComposeBody { value })
+        }
+        v.row("compose-actions", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 10.0 }) { mut v =>
+            v.button_styled("send", "Send", primary, Msg.SendMessage)
+            v.button_styled("save-draft", "Save Draft", ghost, Msg.SaveDraft)
+            v.button_styled("cancel-compose", "Cancel", ghost, Msg.CancelCompose)
+            v.spacer("sp", .Fill, .Fixed(1.0))
+            v.text("compose-hint", "Sent mail is saved locally to Sent.mbox", v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(t.muted) }))
+        }
+    }
+}
+
+fn draw_settings(s: AppState, mut v: ui.View<Msg>, t: ui.Theme, divider: ui.Color, accent: ui.Color) {
+    let page = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(0xfbfbfcu32, 1.0))
+        pad: ui.Insets.all(28.0)
+    })
+    let title_style = v.style(ui.Style {
+        font: ui.Font.sized(22.0, ui.FACE_SEMIBOLD)
+        color: .Some(t.text)
+    })
+    let h2 = v.style(ui.Style {
+        font: ui.Font.sized(14.0, ui.FACE_SEMIBOLD)
+        color: .Some(t.text)
+    })
+    let body = v.style(ui.Style {
+        font: ui.Font.sized(13.0, ui.FACE_REGULAR)
+        color: .Some(t.text)
+    })
+    let muted = v.style(ui.Style {
+        font: ui.Font.sized(12.0, ui.FACE_REGULAR)
+        color: .Some(t.muted)
+    })
+    let card = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(0xffffffffu32, 1.0))
+        border: .Some(divider)
+        border_w: 1.0
+        radius: 8.0
+        pad: ui.Insets.all(16.0)
+    })
+    let field_style = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(0xffffffffu32, 1.0))
+        border: .Some(divider)
+        border_w: 1.0
+        radius: 5.0
+        pad: ui.Insets.xy(8.0, 5.0)
+        color: .Some(t.text)
+        font: ui.Font.sized(13.0, ui.FACE_REGULAR)
+    })
+    let primary = v.style(ui.Style {
         bg: .Some(accent)
         hover_bg: .Some(ui.Color.from_rgb(0x1a5fd0u32, 1.0))
         color: .Some(ui.Color.from_rgb(0xffffffffu32, 1.0))
@@ -143,7 +786,7 @@ fn draw(s: AppState, mut v: ui.View<Msg>) {
         pad: ui.Insets.xy(12.0, 6.0)
         font: ui.Font.sized(12.0, ui.FACE_SEMIBOLD)
     })
-    let ghost_style = v.style(ui.Style {
+    let ghost = v.style(ui.Style {
         bg: .Some(ui.Color.from_rgb(0xffffffu32, 1.0))
         hover_bg: .Some(ui.Color.from_rgb(0xeef2f8u32, 1.0))
         border: .Some(divider)
@@ -153,125 +796,116 @@ fn draw(s: AppState, mut v: ui.View<Msg>) {
         pad: ui.Insets.xy(10.0, 6.0)
         font: ui.Font.sized(12.0, ui.FACE_MEDIUM)
     })
-    let unread = count_unread(s.messages)
-
-    v.col("root", ui.Box { w: .Fill, h: .Fill, style: root, gap: 0.0 }) { mut v =>
-        v.row("topbar", ui.Box { w: .Fill, h: .Fixed(48.0), style: top, align: .Center, gap: 10.0 }) { mut v =>
-            v.text("brand", "Bloodbird", app_title)
-            v.spacer("grow", .Fill, .Fixed(1.0))
-            v.button_styled("mark-read", if s.selected < s.messages.len() && s.messages[s.selected].flags.is_unread() { "Mark read" } else { "Mark unread" }, ghost_style, Msg.ToggleRead)
-            v.button_styled("star", "Star", ghost_style, Msg.ToggleFlag)
-            v.button_styled("quit", "Quit", ghost_style, Msg.Quit)
-        }
-        v.row("panes", ui.Box { w: .Fill, h: .Fill, gap: 0.0 }) { mut v =>
-            v.col("folders", ui.Box { w: .Fixed(220.0), h: .Fill, style: side, gap: 3.0 }) { mut v =>
-                v.text("folders-title", "FOLDERS", section)
-                sidebar_row(mut v, "inbox", "Inbox  (${unread} unread)", true, t)
-                sidebar_row(mut v, "sent", "Sent", false, t)
-                sidebar_row(mut v, "drafts", "Drafts", false, t)
-                sidebar_row(mut v, "archive", "Archive", false, t)
-                sidebar_row(mut v, "trash", "Trash", false, t)
-                v.spacer("side-grow", .Fill, .Fill)
-                v.text("storage", "Mbox storage • local profile", muted)
+    let (inbox_total, inbox_unread) = s.store.folder_count(.Inbox)
+    v.scroll("settings-page", ui.Box { w: .Fill, h: .Fill, style: page }) { mut v =>
+        v.col("settings-content", ui.Box { w: .Fill, h: .Hug, gap: 16.0 }) { mut v =>
+            v.text("settings-title", "Settings", title_style)
+            v.col("storage-card", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: card }) { mut v =>
+                v.text("storage-heading", "Storage", h2)
+                v.text("storage-desc", "Mbox (Thunderbird-compatible) - one .mbox file per folder under Mail/.\nFlags are stored in Mail/flags.json so standard mbox files remain portable.", body)
+                v.text("profile-path", "Profile folder: ${s.store.profile_dir}", muted)
+                v.text("profile-stats", "Inbox: ${inbox_total} message(s), ${inbox_unread} unread. Total: ${s.store.messages.len()} message(s).", muted)
+                v.toggle_on_styled("mark-read-toggle", "Mark messages as read when opened", s.store.settings.mark_read_on_open, ghost, { checked => .ToggleMarkRead { value: checked } })
             }
-            v.col("list", ui.Box { w: .Fixed(520.0), h: .Fill, style: list }) { mut v =>
-                v.text("list-title", "Inbox", list_title)
-                v.scroll("messages", ui.Box { w: .Fill, h: .Fill, gap: 0.0 }) { mut v =>
-                    if s.messages.len() == 0 {
-                        v.col("empty-list", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
-                            v.text("empty-list-text", "No messages", muted)
-                        }
-                    }
-                    for i in 0..s.messages.len() {
-                        let m = s.messages[i]
-                        let is_selected = i == s.selected
-                        let row_style = v.style(ui.Style {
-                            bg: .Some(if is_selected { selected_bg } else { list_bg })
-                            hover_bg: .Some(hover_bg)
-                            pad: ui.Insets.xy(14.0, 9.0)
-                        })
-                        v.row("row-${i}", ui.Box { w: .Fill, h: .Fixed(66.0), style: row_style, gap: 10.0, align: .Center }) { mut v =>
-                            v.on_click(Msg.Select(i))
-                            v.rect("dot", ui.Box {
-                                w: .Fixed(8.0)
-                                h: .Fixed(8.0)
-                                style: v.style(ui.Style {
-                                    bg: .Some(if m.flags.is_unread() { accent } else { ui.Color.from_rgb(0xffffffu32, 0.0) })
-                                    radius: 4.0
-                                })
-                            })
-                            v.col("row-body", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
-                                v.row("from-date", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 8.0 }) { mut v =>
-                                    v.text("from", m.from, if m.flags.is_unread() { sender_style } else { subject_style })
-                                    v.spacer("sp", .Fill, .Fixed(1.0))
-                                    v.text("date", m.date_header, muted)
-                                }
-                                v.text("subject", m.subject, if m.flags.is_unread() { sender_style } else { subject_style })
-                                v.text("preview", m.preview(), preview_style)
-                            }
-                        }
-                    }
+            v.col("import-card", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: card }) { mut v =>
+                v.text("import-heading", "Import and reload", h2)
+                v.text("import-desc", "Import a Thunderbird or standard mbox file into Inbox. Messages with an existing Message-ID are skipped.", body)
+                v.row("import-row", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                    v.field("import-path", "Mbox path", s.import_path.clone(), ui.FieldSpec { w: .Fill, h: .Fixed(34.0), font: .Some(ui.Font.sized(13.0, ui.FACE_REGULAR)), style: field_style }, |move value| .SetImportPath { value })
+                    v.button_styled("import-button", "Import mbox", primary, Msg.ImportMbox)
+                    v.button_styled("reload-button", "Reload profile", ghost, Msg.ReloadProfile)
                 }
             }
-            v.col("reading", ui.Box { w: .Fill, h: .Fill, style: reading, gap: 12.0 }) { mut v =>
-                if s.selected < s.messages.len() {
-                    let m = s.messages[s.selected]
-                    v.text("read-subject", m.subject, read_title)
-                    v.row("read-meta", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 8.0 }) { mut v =>
-                        v.text("read-from", "From: ${m.from}", read_from)
-                        v.spacer("sp", .Fill, .Fixed(1.0))
-                        v.text("read-date", m.date_header, muted)
-                    }
-                    v.text("read-to", "To: ${m.to}", muted)
-                    v.rect("divider", ui.Box { w: .Fill, h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(divider) }) })
-                    v.scroll("read-scroll", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-                        v.text("read-body", m.body, read_body)
-                    }
+            v.col("account-card", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: card }) { mut v =>
+                v.text("accounts-heading", "Accounts", h2)
+                if s.store.settings.accounts.len() == 0u64 {
+                    v.text("accounts-empty", "No accounts configured yet. Add an account identity below; settings are saved in the profile folder.", body)
                 } else {
-                    v.text("no-selection", "Select a message", muted)
+                    for i in 0..s.store.settings.accounts.len() {
+                        let account = s.store.settings.accounts[i]
+                        v.row("account-${i}", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 8.0 }) { mut v =>
+                            v.text("account-label", "${account.display_name} <${account.email}> - ${account.imap_host}:${account.imap_port}", body)
+                            v.spacer("sp", .Fill, .Fixed(1.0))
+                            v.button_styled("remove-account-${i}", "Remove", ghost, Msg.RemoveAccount(i))
+                        }
+                    }
+                }
+                v.text("account-add-heading", "Add account", muted)
+                v.row("account-fields-1", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+                    v.col("acc-email-col", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+                        v.text("acc-email-label", "Email", muted)
+                        v.field("account-email", "Email", s.account_email.clone(), ui.FieldSpec { w: .Fill, h: .Fixed(32.0), font: .Some(ui.Font.sized(13.0, ui.FACE_REGULAR)), style: field_style }, |move value| .AccountEmail { value })
+                    }
+                    v.col("acc-name-col", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+                        v.text("acc-name-label", "Display name", muted)
+                        v.field("account-name", "Display name", s.account_name.clone(), ui.FieldSpec { w: .Fill, h: .Fixed(32.0), font: .Some(ui.Font.sized(13.0, ui.FACE_REGULAR)), style: field_style }, |move value| .AccountName { value })
+                    }
+                }
+                v.row("account-fields-2", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+                    v.col("acc-imap-col", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+                        v.text("acc-imap-label", "IMAP host", muted)
+                        v.field("account-imap", "IMAP host", s.account_imap_host.clone(), ui.FieldSpec { w: .Fill, h: .Fixed(32.0), font: .Some(ui.Font.sized(13.0, ui.FACE_REGULAR)), style: field_style }, |move value| .AccountImapHost { value })
+                    }
+                    v.col("acc-imap-port-col", ui.Box { w: .Fixed(110.0), h: .Hug, gap: 4.0 }) { mut v =>
+                        v.text("acc-imap-port-label", "IMAP port", muted)
+                        v.field("account-imap-port", "IMAP port", s.account_imap_port.clone(), ui.FieldSpec { w: .Fill, h: .Fixed(32.0), font: .Some(ui.Font.sized(13.0, ui.FACE_REGULAR)), style: field_style }, |move value| .AccountImapPort { value })
+                    }
+                    v.col("acc-smtp-col", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+                        v.text("acc-smtp-label", "SMTP host", muted)
+                        v.field("account-smtp", "SMTP host", s.account_smtp_host.clone(), ui.FieldSpec { w: .Fill, h: .Fixed(32.0), font: .Some(ui.Font.sized(13.0, ui.FACE_REGULAR)), style: field_style }, |move value| .AccountSmtpHost { value })
+                    }
+                    v.col("acc-smtp-port-col", ui.Box { w: .Fixed(110.0), h: .Hug, gap: 4.0 }) { mut v =>
+                        v.text("acc-smtp-port-label", "SMTP port", muted)
+                        v.field("account-smtp-port", "SMTP port", s.account_smtp_port.clone(), ui.FieldSpec { w: .Fill, h: .Fixed(32.0), font: .Some(ui.Font.sized(13.0, ui.FACE_REGULAR)), style: field_style }, |move value| .AccountSmtpPort { value })
+                    }
+                }
+                v.row("account-fields-3", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                    v.col("acc-user-col", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+                        v.text("acc-user-label", "Username", muted)
+                        v.field("account-username", "Username", s.account_username.clone(), ui.FieldSpec { w: .Fill, h: .Fixed(32.0), font: .Some(ui.Font.sized(13.0, ui.FACE_REGULAR)), style: field_style }, |move value| .AccountUsername { value })
+                    }
+                    v.button_styled("add-account", "Add account", primary, Msg.AddAccount)
+                }
+            }
+            v.row("settings-actions", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                v.button_styled("back-to-mail", "Back to Mail", primary, Msg.CloseSettings)
+                v.text("settings-status", s.status, muted)
+            }
+        }
+    }
+}
+
+pub fn draw(s: AppState, mut v: ui.View<Msg>) {
+    let t = ui.Theme.light()
+    let accent = ui.Color.from_rgb(0x1f6febu32, 1.0)
+    let divider = ui.Color.from_rgb(0xd8dce3u32, 1.0)
+    let root = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0xfbfbfcu32, 1.0)) })
+    let muted = v.style(ui.Style {
+        font: ui.Font.sized(12.0, ui.FACE_REGULAR)
+        color: .Some(t.muted)
+    })
+    let status_bg = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(0xf3f5f8u32, 1.0))
+        border: .Some(divider)
+        pad: ui.Insets.xy(12.0, 4.0)
+    })
+    v.col("root", ui.Box { w: .Fill, h: .Fill, style: root, gap: 0.0 }) { mut v =>
+        draw_topbar(s, mut v, t, divider, accent)
+        match s.mode {
+            .Compose => draw_compose(s, mut v, t, divider, accent)
+            .Settings => draw_settings(s, mut v, t, divider, accent)
+            .Mail => {
+                v.row("panes", ui.Box { w: .Fill, h: .Fill, gap: 0.0 }) { mut v =>
+                    draw_sidebar(s, mut v, t, divider, accent)
+                    draw_list(s, mut v, t, divider, accent)
+                    draw_reading(s, mut v, t, divider)
                 }
             }
         }
-        v.row("statusbar", ui.Box {
-            w: .Fill
-            h: .Fixed(26.0)
-            style: v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0xf3f5f8u32, 1.0)), border: .Some(divider), pad: ui.Insets.xy(12.0, 4.0) })
-            align: .Center
-            gap: 12.0
-        }) { mut v =>
+        v.row("statusbar", ui.Box { w: .Fill, h: .Fixed(26.0), style: status_bg, align: .Center, gap: 12.0 }) { mut v =>
             v.text("status", s.status, muted)
             v.spacer("sp", .Fill, .Fixed(1.0))
-            v.text("count", "${s.messages.len()} messages • ${unread} unread", muted)
+            v.text("count", "${s.store.messages.len()} messages in profile", muted)
         }
     }
 }
-
-fn on(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
-    match move msg {
-        .Select(i) => {
-            if i < s.messages.len() {
-                s.selected = i
-                s.status = "Selected message ${i + 1u64}"
-            }
-        }
-        .ToggleRead => {
-            if s.selected < s.messages.len() {
-                let current = s.messages[s.selected].flags
-                let next = current.with_seen(current.is_unread())
-                s.messages[s.selected].flags = next
-                s.status = if next.seen { "Marked read" } else { "Marked unread" }
-            }
-        }
-        .ToggleFlag => {
-            if s.selected < s.messages.len() {
-                let current = s.messages[s.selected].flags
-                let next = current.with_flagged(!current.flagged)
-                s.messages[s.selected].flags = next
-                s.status = if next.flagged { "Starred" } else { "Unstarred" }
-            }
-        }
-        .Quit => cmds.quit()
-    }
-}
-
-
