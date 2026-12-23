@@ -23,12 +23,12 @@ composing and saving to Sent, Settings and Archive on Windows 11.
 
 ## What works
 
-- **Native Blood GUI** — polished light desktop shell built with Blood's own
-  GPU `ui` library: blue accent brand mark, pill toolbar, folder pane with
-  coloured icons and unread count badges, rounded message cards with sender
-  avatars, star/attachment indicators and short dates, a structured reading
-  pane with action pills, card-based compose and settings views, and a subtle
-  status bar. No browser runtime, no Electron, no CLI/TUI frontend.
+- **Native Blood GUI** - dark Thunderbird-style desktop shell built with
+  Blood's own GPU `ui` library: icon tab strip and search bar, mail toolbar
+  with Write and action icons, collapsible Local Folders pane, dense
+  From/Subject/Date message table with filter chips, dark reading pane with
+  action icons and sender avatar, and matching dark compose and settings views.
+  No browser runtime, no Electron, no CLI/TUI frontend.
 - **Thunderbird-compatible local storage** — one standard `.mbox` file per
   folder under `Mail/` (`Inbox.mbox`, `Sent.mbox`, `Drafts.mbox`,
   `Archive.mbox`, `Trash.mbox`), written atomically with readable RFC 5322
