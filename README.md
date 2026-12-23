@@ -23,9 +23,12 @@ composing and saving to Sent, Settings and Archive on Windows 11.
 
 ## What works
 
-- **Native Blood GUI** — Thunderbird-style three-pane desktop layout built with
-  Blood's own GPU `ui` library: toolbar, folder pane with counts, message list
-  and reading pane. No browser runtime, no Electron, no CLI/TUI frontend.
+- **Native Blood GUI** — polished light desktop shell built with Blood's own
+  GPU `ui` library: blue accent brand mark, pill toolbar, folder pane with
+  coloured icons and unread count badges, rounded message cards with sender
+  avatars, star/attachment indicators and short dates, a structured reading
+  pane with action pills, card-based compose and settings views, and a subtle
+  status bar. No browser runtime, no Electron, no CLI/TUI frontend.
 - **Thunderbird-compatible local storage** — one standard `.mbox` file per
   folder under `Mail/` (`Inbox.mbox`, `Sent.mbox`, `Drafts.mbox`,
   `Archive.mbox`, `Trash.mbox`), written atomically with readable RFC 5322
@@ -74,6 +77,15 @@ The verified Blood 0.0.19 Windows compiler is installed at
 Windows SDK are required for native linking:
 
 ```powershell
+pwsh -File scripts\build.ps1
+.\bloodbird.exe
+```
+
+`scripts/build.ps1` runs `blood test`, `blood check`, builds `bloodbird.exe`,
+and marks the PE as Windows GUI-subsystem (2) so launching it does not open a
+console window. The individual commands are equivalent to:
+
+```powershell
 $env:PATH = "$env:LOCALAPPDATA\Programs\Blood\bin;C:\Program Files\Microsoft Visual Studio\18\Community\VC\Tools\Llvm\x64\bin;$env:PATH"
 blood test
 blood check
@@ -95,6 +107,7 @@ in `package.lock` to the Blood 0.0.19 release.
 | `src/mime.blood` | RFC 2047 decoding, transfer encodings, multipart/HTML text extraction |
 | `src/profile.blood` | JSON settings/account schema and profile load/save |
 | `src/storage.blood` | MailStore load/persist, flag sidecar, folder queries, welcome mailbox |
+| `scripts/build.ps1` | test/check/build + GUI-subsystem PE marking |
 
 ## Tests
 
