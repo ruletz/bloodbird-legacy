@@ -1,5 +1,9 @@
 # Bloodbird
 
+<p align="center">
+  <img src="bloodbird_logo.png" alt="Bloodbird logo" width="150">
+</p>
+
 Bloodbird is a native, GUI-only desktop mail client written from scratch in
 [Blood](https://blood-lang.org/) (Blood 0.0.19).
 
@@ -18,8 +22,11 @@ Bloodbird is a native, GUI-only desktop mail client written from scratch in
 
 [![Bloodbird desktop app](docs/assets/showcase.png)](docs/assets/showcase.mp4)
 
-The showcase walks through reading mail, starring and replying, search,
-composing and saving to Sent, Settings and Archive on Windows 11.
+![Bloodbird showcase animation](docs/assets/showcase.gif)
+
+The showcase walks through the Rustbird Design-style dark shell: reading mail,
+starring a message, composing and saving to Sent, searching the mailbox,
+opening Settings and archiving a message on Windows 11.
 
 ## What works
 
@@ -28,6 +35,7 @@ composing and saving to Sent, Settings and Archive on Windows 11.
   with Write and action icons, collapsible Local Folders pane, dense
   From/Subject/Date message table with filter chips, dark reading pane with
   action icons and sender avatar, and matching dark compose and settings views.
+  The Bloodbird logo is embedded as a GPU texture in the title strip.
   No browser runtime, no Electron, no CLI/TUI frontend.
 - **Thunderbird-compatible local storage** — one standard `.mbox` file per
   folder under `Mail/` (`Inbox.mbox`, `Sent.mbox`, `Drafts.mbox`,
@@ -102,12 +110,15 @@ in `package.lock` to the Blood 0.0.19 release.
 |---|---|
 | `src/main.blood` | GUI runner loop, persistence flush, profile import/reload hooks |
 | `src/app.blood` | Window state, messages, views and all Bloodbird UI drawing |
+| `src/logo_data.blood` | Embedded 64x64 RGBA logo texture generated from `bloodbird_logo.png` |
 | `src/mail.blood` | Folder kinds, flags, message and folder summary models |
 | `src/mbox.blood` | Thunderbird mbox parser/writer, header folding, status flag parsing |
 | `src/mime.blood` | RFC 2047 decoding, transfer encodings, multipart/HTML text extraction |
 | `src/profile.blood` | JSON settings/account schema and profile load/save |
 | `src/storage.blood` | MailStore load/persist, flag sidecar, folder queries, welcome mailbox |
 | `scripts/build.ps1` | test/check/build + GUI-subsystem PE marking |
+| `docs/assets/showcase.gif` | Animated showcase (980x624, 10 fps) |
+| `docs/assets/showcase.mp4` | H.264 showcase recording with poster frame |
 
 ## Tests
 

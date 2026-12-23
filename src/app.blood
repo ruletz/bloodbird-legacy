@@ -68,6 +68,7 @@ pub struct AppState {
     pub now_header: str = ""
     pub status: str = "Ready"
     pub dirty: bool = false
+    pub logo: ui.ImageId = ui.ImageId.none()
 }
 
 pub fn AppState.start() -> AppState needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
@@ -431,6 +432,57 @@ fn on(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     }
 }
 
+fn z(px: f32) -> f32 {
+    px * 0.8
+}
+
+fn ico_mail() -> str { "\u{E715}" }
+fn ico_people() -> str { "\u{E716}" }
+fn ico_calendar() -> str { "\u{E787}" }
+fn ico_tasks() -> str { "\u{E9D5}" }
+fn ico_settings() -> str { "\u{E713}" }
+fn ico_search() -> str { "\u{E721}" }
+fn ico_refresh() -> str { "\u{E72C}" }
+fn ico_write() -> str { "\u{E70F}" }
+fn ico_reply() -> str { "\u{E97A}" }
+fn ico_reply_all() -> str { "\u{E8C2}" }
+fn ico_forward() -> str { "\u{E72A}" }
+fn ico_delete() -> str { "\u{E74D}" }
+fn ico_archive() -> str { "\u{E7B8}" }
+fn ico_star() -> str { "\u{E734}" }
+fn ico_star_fill() -> str { "\u{E735}" }
+fn ico_folder() -> str { "\u{E8B7}" }
+fn ico_filter() -> str { "\u{E71C}" }
+fn ico_plus() -> str { "\u{E710}" }
+fn ico_close() -> str { "\u{E711}" }
+fn ico_chev_down() -> str { "\u{E70D}" }
+fn ico_chev_left() -> str { "\u{E76B}" }
+fn ico_send() -> str { "\u{E724}" }
+fn ico_unfavorite() -> str { "\u{E8D9}" }
+fn ico_image() -> str { "\u{E8B9}" }
+fn ico_person() -> str { "\u{E77B}" }
+fn ico_more() -> str { "\u{E712}" }
+fn ico_doc() -> str { "\u{E8A5}" }
+
+fn c_bg() -> ui.Color { ui.Color.from_rgb(0x0a0a0au32, 1.0) }
+fn c_title() -> ui.Color { ui.Color.from_rgb(0x151515u32, 1.0) }
+fn c_gutter() -> ui.Color { ui.Color.from_rgb(0x141414u32, 1.0) }
+fn c_border() -> ui.Color { ui.Color.from_rgb(0x262626u32, 1.0) }
+fn c_field_border() -> ui.Color { ui.Color.from_rgb(0x2f2f2fu32, 1.0) }
+fn c_field() -> ui.Color { ui.Color.from_rgb(0x151515u32, 1.0) }
+fn c_head() -> ui.Color { ui.Color.from_rgb(0x1b1b1bu32, 1.0) }
+fn c_hover() -> ui.Color { ui.Color.from_rgb(0x1c1c1cu32, 1.0) }
+fn c_selected() -> ui.Color { ui.Color.from_rgb(0x091628u32, 1.0) }
+fn c_ink() -> ui.Color { ui.Color.from_rgb(0xfafafau32, 1.0) }
+fn c_text() -> ui.Color { ui.Color.from_rgb(0xd6d6d6u32, 1.0) }
+fn c_muted() -> ui.Color { ui.Color.from_rgb(0xa3a3a3u32, 1.0) }
+fn c_dim() -> ui.Color { ui.Color.from_rgb(0x8a8a8au32, 1.0) }
+fn c_accent() -> ui.Color { ui.Color.from_rgb(0x0060dfu32, 1.0) }
+fn c_accent_hover() -> ui.Color { ui.Color.from_rgb(0x0250bbu32, 1.0) }
+fn c_accent_soft() -> ui.Color { ui.Color.from_rgb(0x54afe3u32, 1.0) }
+fn c_tab_active() -> ui.Color { ui.Color.from_rgb(0x1c3554u32, 1.0) }
+fn c_transparent() -> ui.Color { ui.Color.from_rgb(0x00000000u32, 0.0) }
+
 fn sender_name(from: str) -> str {
     let lt = try { from.find("<")? } catch { NotFound {} => from.len() }
     let name = from[0..lt].trim()
@@ -456,41 +508,19 @@ fn initials_for(from: str) -> str {
     if out.len() == 0u64 { "?" } else { out }
 }
 
-fn avatar_color(seed: str) -> ui.Color {
-    let bytes = std.bytes.of_str(seed)
-    let h = std.hash.fnv1a(bytes.view_of())
-    let k = h % 5u64
-    if k == 0u64 {
-        ui.Color.from_rgb(0x31558au32, 1.0)
-    } else if k == 1u64 {
-        ui.Color.from_rgb(0x2f6f6cu32, 1.0)
-    } else if k == 2u64 {
-        ui.Color.from_rgb(0x6b4f8au32, 1.0)
-    } else if k == 3u64 {
-        ui.Color.from_rgb(0x8a5a32u32, 1.0)
-    } else {
-        ui.Color.from_rgb(0x4b5d7au32, 1.0)
+fn clip_text(text: str, max_len: u64) -> str {
+    if text.len() <= max_len {
+        return text.clone()
     }
+    let end = max_len
+    while end > 0u64 && (text.byte(end) & 0xC0u8) == 0x80u8 {
+        end -= 1u64
+    }
+    "${text[0..end]}…"
 }
 
 fn is_iso_date(d: str) -> bool {
     d.len() >= 10u64 && d.byte(4) == 45u8 && d.byte(7) == 45u8
-}
-
-fn short_date(date: str) -> str {
-    let d = date.trim()
-    if is_iso_date(d) {
-        return "${d[8..10]} ${d[5..7]}"
-    }
-    let parts = d.split(" ")
-    if parts.len() >= 3u64 {
-        let day = parts[1u64].trim()
-        let mon = parts[2u64].trim()
-        if day.len() > 0u64 && mon.len() > 0u64 {
-            return "${day} ${mon}"
-        }
-    }
-    d.clone()
 }
 
 fn month_two(mon: str) -> str {
@@ -526,292 +556,391 @@ fn table_date(date: str) -> str {
     d.clone()
 }
 
-fn folder_glyph(kind: FolderKind) -> str {
-    match kind {
-        .Inbox => "▣"
-        .Sent => "➤"
-        .Drafts => "✎"
-        .Archive => "▤"
-        .Trash => "✕"
+fn profile_display(path: str) -> str {
+    let parts = path.split("\\")
+    if parts.len() >= 2u64 {
+        let name = parts[parts.len() - 1u64].trim()
+        if name.len() > 0u64 {
+            return "...\\${name}"
+        }
+    }
+    path.clone()
+}
+
+fn folder_from_name(name: str) -> FolderKind {
+    match name {
+        "Sent" => .Sent
+        "Drafts" => .Drafts
+        "Archive" => .Archive
+        "Trash" => .Trash
+        _ => .Inbox
     }
 }
 
-fn c_title() -> ui.Color { ui.Color.from_rgb(0x19191cu32, 1.0) }
-fn c_toolbar() -> ui.Color { ui.Color.from_rgb(0x252528u32, 1.0) }
-fn c_panel() -> ui.Color { ui.Color.from_rgb(0x1e1e21u32, 1.0) }
-fn c_panel_alt() -> ui.Color { ui.Color.from_rgb(0x202024u32, 1.0) }
-fn c_hover() -> ui.Color { ui.Color.from_rgb(0x2d2d33u32, 1.0) }
-fn c_border() -> ui.Color { ui.Color.from_rgb(0x35353cu32, 1.0) }
-fn c_ink() -> ui.Color { ui.Color.from_rgb(0xe9e9edu32, 1.0) }
-fn c_muted() -> ui.Color { ui.Color.from_rgb(0x9b9ba6u32, 1.0) }
-fn c_subtle() -> ui.Color { ui.Color.from_rgb(0x73737fu32, 1.0) }
-fn c_accent() -> ui.Color { ui.Color.from_rgb(0x2f6fedu32, 1.0) }
-fn c_accent_hover() -> ui.Color { ui.Color.from_rgb(0x255fd4u32, 1.0) }
-fn c_selected() -> ui.Color { ui.Color.from_rgb(0x223a56u32, 1.0) }
+fn folder_icon(kind: FolderKind) -> str {
+    match kind {
+        .Inbox => ico_mail()
+        .Sent => ico_send()
+        .Drafts => ico_write()
+        .Archive => ico_folder()
+        .Trash => ico_delete()
+    }
+}
 
-fn draw_topbar(s: AppState, mut v: ui.View<Msg>, t: ui.Theme, divider: ui.Color, accent: ui.Color) {
+fn draw_topbar(s: AppState, mut v: ui.View<Msg>) {
     let titlebar = v.style(ui.Style {
-        bg: .Some(c_title())
+        gradient: .Some(ui.Gradient {
+            from: ui.Color.from_rgb(0x121212u32, 1.0)
+            to: ui.Color.from_rgb(0x171717u32, 1.0)
+            vertical: true
+        })
+        pad: ui.Insets { left: z(22.0), right: z(10.0), top: z(5.0), bottom: z(5.0) }
+    })
+    let toolbar = v.style(ui.Style {
+        bg: .Some(c_bg())
         border: .Some(c_border())
         border_w: 1.0
-        pad: ui.Insets { left: 12.0, right: 12.0, top: 6.0, bottom: 6.0 }
-    })
-    let logo_style = v.style(ui.Style {
-        bg: .Some(ui.Color.from_rgb(0xe04545u32, 1.0))
-        corners: .Capsule
-    })
-    let logo_text = v.style(ui.Style {
-        font: ui.Font.sized(13.0, ui.FACE_BOLD)
-        color: .Some(ui.Color.from_rgb(0xffffffffu32, 1.0))
-        text_align: .Some(ui.TextAlign.Center)
+        pad: ui.Insets { left: z(9.0), right: z(10.0), top: z(8.0), bottom: z(8.0) }
     })
     let tab_active = v.style(ui.Style {
-        bg: .Some(c_accent())
-        radius: 7.0
+        bg: .Some(c_tab_active())
+        hover_bg: .Some(ui.Color.from_rgb(0x244266u32, 1.0))
+        radius: 5.0
+        font: ui.Font.sized(z(17.0), ui.FACE_USER)
+        color: .Some(c_accent_soft())
+        text_align: .Some(ui.TextAlign.Center)
     })
     let tab_idle = v.style(ui.Style {
-        bg: .Some(ui.Color.from_rgb(0x00000000u32, 0.0))
+        bg: .Some(c_transparent())
         hover_bg: .Some(c_hover())
-        radius: 7.0
-    })
-    let tab_glyph_active = v.style(ui.Style {
-        font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD)
-        color: .Some(ui.Color.from_rgb(0xffffffffu32, 1.0))
+        radius: 5.0
+        font: ui.Font.sized(z(17.0), ui.FACE_USER)
+        color: .Some(ui.Color.from_rgb(0xb0b0b0u32, 1.0))
         text_align: .Some(ui.TextAlign.Center)
     })
-    let tab_glyph = v.style(ui.Style {
-        font: ui.Font.sized(13.0, ui.FACE_REGULAR)
-        color: .Some(ui.Color.from_rgb(0xb9b9c4u32, 1.0))
-        text_align: .Some(ui.TextAlign.Center)
-    })
-    let field_style = v.style(ui.Style {
-        bg: .Some(ui.Color.from_rgb(0x2a2a2fu32, 1.0))
-        border: .Some(ui.Color.from_rgb(0x3b3b43u32, 1.0))
+    let search_pill = v.style(ui.Style {
+        bg: .Some(c_head())
+        border: .Some(c_field_border())
         border_w: 1.0
-        radius: 14.0
-        pad: ui.Insets.xy(12.0, 5.0)
+        radius: 5.0
+        pad: ui.Insets { left: z(9.0), right: z(8.0), top: z(1.0), bottom: z(1.0) }
+    })
+    let search_icon = v.style(ui.Style {
+        font: ui.Font.sized(z(15.0), ui.FACE_USER)
+        color: .Some(c_muted())
+    })
+    let search_field = v.style(ui.Style {
+        bg: .Some(c_transparent())
+        pad: ui.Insets.xy(0.0, 0.0)
         color: .Some(c_ink())
-        font: ui.Font.sized(12.5, ui.FACE_REGULAR)
+        font: ui.Font.sized(z(15.5), ui.FACE_REGULAR)
     })
-    let topbar = v.style(ui.Style {
-        bg: .Some(c_toolbar())
-        border: .Some(c_border())
+    let get_style = v.style(ui.Style {
+        bg: .Some(c_field())
+        hover_bg: .Some(c_hover())
+        border: .Some(ui.Color.from_rgb(0x3a3a3au32, 1.0))
         border_w: 1.0
-        pad: ui.Insets { left: 10.0, right: 10.0, top: 6.0, bottom: 6.0 }
+        color: .Some(c_ink())
+        radius: 5.0
+        font: ui.Font.sized(z(17.0), ui.FACE_REGULAR)
+        text_align: .Some(ui.TextAlign.Center)
     })
-    let primary = v.style(ui.Style {
+    let write_style = v.style(ui.Style {
         bg: .Some(c_accent())
         hover_bg: .Some(c_accent_hover())
         color: .Some(ui.Color.from_rgb(0xffffffffu32, 1.0))
-        radius: 6.0
-        pad: ui.Insets.xy(14.0, 6.0)
-        font: ui.Font.sized(12.5, ui.FACE_SEMIBOLD)
-    })
-    let ghost = v.style(ui.Style {
-        bg: .Some(ui.Color.from_rgb(0x2b2b31u32, 1.0))
-        hover_bg: .Some(ui.Color.from_rgb(0x36363du32, 1.0))
-        border: .Some(ui.Color.from_rgb(0x3e3e46u32, 1.0))
-        border_w: 1.0
-        color: .Some(c_ink())
-        radius: 6.0
-        pad: ui.Insets.xy(11.0, 6.0)
-        font: ui.Font.sized(12.0, ui.FACE_MEDIUM)
-    })
-    let tool_btn = v.style(ui.Style {
-        bg: .Some(ui.Color.from_rgb(0x00000000u32, 0.0))
-        hover_bg: .Some(c_hover())
-        color: .Some(ui.Color.from_rgb(0xc9c9d2u32, 1.0))
-        radius: 6.0
-        font: ui.Font.sized(14.0, ui.FACE_REGULAR)
+        radius: 5.0
+        font: ui.Font.sized(z(17.0), ui.FACE_MEDIUM)
         text_align: .Some(ui.TextAlign.Center)
     })
+    let tool_icon = v.style(ui.Style {
+        bg: .Some(c_transparent())
+        hover_bg: .Some(c_hover())
+        radius: 4.0
+        font: ui.Font.sized(z(18.0), ui.FACE_USER)
+        color: .Some(ui.Color.from_rgb(0xf0f0f0u32, 1.0))
+        text_align: .Some(ui.TextAlign.Center)
+    })
+    let tool_sep = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(0x2f2f2fu32, 1.0))
+    })
     v.col("top-stack", ui.Box { w: .Fill, h: .Hug, gap: 0.0 }) { mut v =>
-        v.row("titlebar", ui.Box { w: .Fill, h: .Fixed(40.0), style: titlebar, align: .Center, gap: 7.0 }) { mut v =>
-            v.col("app-logo", ui.Box { w: .Fixed(26.0), h: .Fixed(26.0), style: logo_style, align: .Center, justify: .Center }) { mut v =>
-                v.text("logo-glyph", "✉", logo_text)
-            }
-            v.col("tab-mail", ui.Box { w: .Fixed(28.0), h: .Fixed(28.0), style: tab_active, align: .Center, justify: .Center }) { mut v =>
-                v.on_click(Msg.CloseSettings)
-                v.text("glyph", "✉", tab_glyph_active)
-            }
-            v.col("tab-people", ui.Box { w: .Fixed(28.0), h: .Fixed(28.0), style: tab_idle, align: .Center, justify: .Center }) { mut v =>
-                v.text("glyph", "☺", tab_glyph)
-            }
-            v.col("tab-calendar", ui.Box { w: .Fixed(28.0), h: .Fixed(28.0), style: tab_idle, align: .Center, justify: .Center }) { mut v =>
-                v.text("glyph", "▦", tab_glyph)
-            }
-            v.col("tab-tasks", ui.Box { w: .Fixed(28.0), h: .Fixed(28.0), style: tab_idle, align: .Center, justify: .Center }) { mut v =>
-                v.text("glyph", "✓", tab_glyph)
-            }
-            v.col("tab-settings", ui.Box { w: .Fixed(28.0), h: .Fixed(28.0), style: tab_idle, align: .Center, justify: .Center }) { mut v =>
-                v.on_click(Msg.OpenSettings)
-                v.text("glyph", "⚙", if s.mode == .Settings { tab_glyph_active } else { tab_glyph })
-            }
-            v.spacer("grow", .Fill, .Fixed(1.0))
-            if s.mode == .Mail {
-                v.field("quick-search", "Search all messages", s.query.clone(), ui.FieldSpec { w: .Fixed(370.0), h: .Fixed(30.0), font: .Some(ui.Font.sized(12.5, ui.FACE_REGULAR)), style: field_style }, |move value| .SetQuery { value })
-                if s.query.len() > 0u64 {
-                    v.button_styled("clear-search", "✕", ghost, Msg.ClearQuery)
+        v.row("titlebar", ui.Box { w: .Fill, h: .Fixed(z(41.0)), style: titlebar, align: .Center, gap: z(5.0) }) { mut v =>
+            if !ui.ImageId.is_none(s.logo) {
+                v.image("logo", ui.Size { w: z(30.0), h: z(30.0) }, s.logo)
+            } else {
+                v.col("logo-fallback", ui.Box { w: .Fixed(z(30.0)), h: .Fixed(z(30.0)), align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0xc62828u32, 1.0)), corners: .Circle }) }) { mut v =>
+                    v.text("glyph", ico_mail(), v.style(ui.Style { font: ui.Font.sized(z(16.0), ui.FACE_USER), color: .Some(c_ink()) }))
                 }
             }
-            if s.mode == .Settings {
-                v.button_styled("back-mail", "Back to Mail", ghost, Msg.CloseSettings)
+            v.spacer("after-logo", .Fixed(z(12.0)), .Fixed(1.0))
+            v.button_box("tab-mail", ico_mail(), .Fixed(z(31.0)), .Fixed(z(29.0)), if s.mode == .Settings { tab_idle } else { tab_active }, Msg.CloseSettings)
+            v.button_box("tab-people", ico_people(), .Fixed(z(31.0)), .Fixed(z(29.0)), tab_idle, Msg.CloseSettings)
+            v.button_box("tab-calendar", ico_calendar(), .Fixed(z(31.0)), .Fixed(z(29.0)), tab_idle, Msg.CloseSettings)
+            v.button_box("tab-tasks", ico_tasks(), .Fixed(z(31.0)), .Fixed(z(29.0)), tab_idle, Msg.CloseSettings)
+            v.button_box("tab-settings", ico_settings(), .Fixed(z(31.0)), .Fixed(z(29.0)), if s.mode == .Settings { tab_active } else { tab_idle }, Msg.OpenSettings)
+            v.spacer("grow", .Fill, .Fixed(1.0))
+            if s.mode == .Mail {
+                v.row("search-pill", ui.Box { w: .Fixed(z(289.0)), h: .Fixed(z(30.0)), style: search_pill, align: .Center, gap: z(6.0) }) { mut v =>
+                    v.text("search-icon", ico_search(), search_icon)
+                    v.field("quick-search", "Search all messages", s.query.clone(), ui.FieldSpec { w: .Fill, h: .Fixed(z(24.0)), font: .Some(ui.Font.sized(z(15.5), ui.FACE_REGULAR)), style: search_field }, |move value| .SetQuery { value })
+                }
             }
         }
-        v.row("toolbar", ui.Box { w: .Fill, h: .Fixed(46.0), style: topbar, align: .Center, gap: 7.0 }) { mut v =>
-            v.button_styled("get-messages", "⟳  Get Messages", ghost, Msg.ReloadProfile)
-            v.button_styled("write", "✎  Write", primary, Msg.NewMessage)
-            v.spacer("sep-gap", .Fixed(6.0), .Fixed(1.0))
-            v.button_box("tool-reply", "↩", .Fixed(32.0), .Fixed(32.0), tool_btn, Msg.ReplySelected)
-            v.button_box("tool-forward", "➜", .Fixed(32.0), .Fixed(32.0), tool_btn, Msg.ForwardSelected)
-            v.button_box("tool-star", "☆", .Fixed(32.0), .Fixed(32.0), tool_btn, Msg.ToggleStar)
-            v.button_box("tool-read", "✓", .Fixed(32.0), .Fixed(32.0), tool_btn, Msg.ToggleRead)
-            v.button_box("tool-archive", "▤", .Fixed(32.0), .Fixed(32.0), tool_btn, Msg.ArchiveSelected)
-            v.button_box("tool-delete", "✕", .Fixed(32.0), .Fixed(32.0), tool_btn, Msg.DeleteSelected)
+        v.row("toolbar", ui.Box { w: .Fill, h: .Fixed(z(51.0)), style: toolbar, align: .Center, gap: z(6.0) }) { mut v =>
+            v.button_box("get-messages", "⟳  Get Messages", .Fixed(z(178.0)), .Fixed(z(32.0)), get_style, Msg.ReloadProfile)
+            v.button_box("write", "✎  Write", .Fixed(z(98.0)), .Fixed(z(32.0)), write_style, Msg.NewMessage)
+            v.spacer("tb-gap1", .Fixed(z(10.0)), .Fixed(1.0))
+            v.button_box("tool-reply", ico_reply(), .Fixed(z(34.0)), .Fixed(z(32.0)), tool_icon, Msg.ReplySelected)
+            v.button_box("tool-reply-all", ico_reply_all(), .Fixed(z(34.0)), .Fixed(z(32.0)), tool_icon, Msg.ReplySelected)
+            v.button_box("tool-forward", ico_forward(), .Fixed(z(34.0)), .Fixed(z(32.0)), tool_icon, Msg.ForwardSelected)
+            v.spacer("tb-gap2", .Fixed(z(8.0)), .Fixed(1.0))
+            v.rect("tool-sep1", ui.Box { w: .Fixed(z(1.0)), h: .Fixed(z(26.0)), style: tool_sep })
+            v.spacer("tb-gap3", .Fixed(z(8.0)), .Fixed(1.0))
+            v.button_box("tool-archive", ico_archive(), .Fixed(z(34.0)), .Fixed(z(32.0)), tool_icon, Msg.ArchiveSelected)
+            v.button_box("tool-delete", ico_delete(), .Fixed(z(34.0)), .Fixed(z(32.0)), tool_icon, Msg.DeleteSelected)
+            v.button_box("tool-read", ico_mail(), .Fixed(z(34.0)), .Fixed(z(32.0)), tool_icon, Msg.ToggleRead)
+            v.button_box("tool-mark", ico_doc(), .Fixed(z(34.0)), .Fixed(z(32.0)), tool_icon, Msg.ToggleRead)
+            v.button_box("tool-junk", ico_unfavorite(), .Fixed(z(34.0)), .Fixed(z(32.0)), tool_icon, Msg.ToggleStar)
+            v.button_box("tool-folder", ico_folder(), .Fixed(z(34.0)), .Fixed(z(32.0)), tool_icon, Msg.ArchiveSelected)
+            v.spacer("tb-gap4", .Fixed(z(8.0)), .Fixed(1.0))
+            v.rect("tool-sep2", ui.Box { w: .Fixed(z(1.0)), h: .Fixed(z(26.0)), style: tool_sep })
+            v.spacer("tb-gap5", .Fixed(z(8.0)), .Fixed(1.0))
+            v.button_box("tool-filter", ico_filter(), .Fixed(z(34.0)), .Fixed(z(32.0)), tool_icon, Msg.ClearQuery)
         }
     }
 }
 
-fn folder_row(s: AppState, mut v: ui.View<Msg>, kind: FolderKind, index: u64) {
-    let (total, unread) = s.store.folder_count(kind)
-    let active = s.folder == kind && s.mode == .Mail
+fn folder_row(s: AppState, mut v: ui.View<Msg>, kind: FolderKind, primary: bool) {
+    let active = primary && s.folder == kind && s.mode == .Mail
     let row_style = v.style(ui.Style {
-        bg: .Some(if active { c_selected() } else { ui.Color.from_rgb(0x00000000u32, 0.0) })
-        hover_bg: .Some(if active { c_selected() } else { c_hover() })
-        radius: 5.0
-        pad: ui.Insets { left: 26.0, right: 10.0, top: 0.0, bottom: 0.0 }
+        bg: .Some(c_transparent())
+        hover_bg: .Some(c_hover())
+        pad: ui.Insets { left: z(43.0), right: z(14.0), top: 0.0, bottom: 0.0 }
     })
     let glyph_style = v.style(ui.Style {
-        font: ui.Font.sized(12.0, ui.FACE_REGULAR)
-        color: .Some(if active { c_accent() } else { c_muted() })
+        font: ui.Font.sized(z(15.0), ui.FACE_USER)
+        color: .Some(if active { c_accent_soft() } else { ui.Color.from_rgb(0xc2c2c2u32, 1.0) })
+        text_align: .Some(ui.TextAlign.Center)
     })
     let label_style = v.style(ui.Style {
-        font: ui.Font.sized(12.5, if active { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR })
-        color: .Some(if active { c_ink() } else { ui.Color.from_rgb(0xc7c7d0u32, 1.0) })
+        font: ui.Font.sized(z(16.0), if active { ui.FACE_MEDIUM } else { ui.FACE_REGULAR })
+        color: .Some(if active { c_accent_soft() } else { c_text() })
     })
-    let count_style = v.style(ui.Style {
-        font: ui.Font.sized(11.0, if unread > 0u64 { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR })
-        color: .Some(if unread > 0u64 { ui.Color.from_rgb(0x8ab4f8u32, 1.0) } else { c_subtle() })
+    let edit_style = v.style(ui.Style {
+        font: ui.Font.sized(z(14.0), ui.FACE_USER)
+        color: .Some(ui.Color.from_rgb(0xc2c2c2u32, 1.0))
     })
-    v.row("folder-${kind.name()}", ui.Box { w: .Fill, h: .Fixed(29.0), style: row_style, align: .Center, gap: 8.0 }) { mut v =>
+    v.row("folder-${kind.name()}", ui.Box { w: .Fill, h: .Fixed(z(27.0)), style: row_style, align: .Center, gap: z(11.0) }) { mut v =>
         v.on_click(Msg.SelectFolder { folder: kind })
-        v.text("glyph", folder_glyph(kind), glyph_style)
-        v.text("label", kind.name(), label_style)
-        v.spacer("sp", .Fill, .Fixed(1.0))
-        if unread > 0u64 {
-            v.text("count", "${unread}", count_style)
-        } else if total > 0u64 {
-            v.text("count", "${total}", count_style)
+        v.col("folder-ico", ui.Box { w: .Fixed(z(18.0)), h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            v.text("glyph", folder_icon(kind), glyph_style)
+        }
+        v.text_box("label", kind.name(), .Fill, .Fixed(z(20.0)), label_style)
+        if active {
+            v.text("edit", ico_write(), edit_style)
         }
     }
 }
 
-fn draw_sidebar(s: AppState, mut v: ui.View<Msg>, t: ui.Theme, divider: ui.Color, accent: ui.Color) {
+fn account_group(s: AppState, mut v: ui.View<Msg>, email: str, label: str, names: str, primary: bool) {
+    let head_style = v.style(ui.Style {
+        bg: .Some(c_transparent())
+        hover_bg: .Some(c_hover())
+        pad: ui.Insets { left: z(15.0), right: z(12.0), top: 0.0, bottom: 0.0 }
+    })
+    let chev_style = v.style(ui.Style {
+        font: ui.Font.sized(z(11.0), ui.FACE_USER)
+        color: .Some(ui.Color.from_rgb(0xbdbdbdu32, 1.0))
+    })
+    let user_style = v.style(ui.Style {
+        font: ui.Font.sized(z(14.0), ui.FACE_USER)
+        color: .Some(ui.Color.from_rgb(0xbdbdbdu32, 1.0))
+    })
+    let mail_style = v.style(ui.Style {
+        font: ui.Font.sized(z(15.0), if primary { ui.FACE_MEDIUM } else { ui.FACE_SEMIBOLD })
+        color: .Some(c_ink())
+    })
+    v.col("group-${email}", ui.Box { w: .Fill, h: .Hug, gap: 0.0 }) { mut v =>
+        v.row("group-head", ui.Box { w: .Fill, h: .Fixed(z(27.0)), style: head_style, align: .Center, gap: z(8.0) }) { mut v =>
+            v.text("chev", ico_chev_down(), chev_style)
+            v.text("person", ico_person(), user_style)
+            v.text_box("email", clip_text(email, 22u64), .Fill, .Fixed(z(20.0)), mail_style)
+        }
+        for part in names.split("|") {
+            let folder = folder_from_name(part)
+            let label_text = if primary && label.len() > 0u64 { label.clone() } else { part.clone() }
+            draw_named_folder(s, mut v, folder, label_text, primary)
+        }
+    }
+}
+
+fn draw_named_folder(s: AppState, mut v: ui.View<Msg>, kind: FolderKind, label: str, primary: bool) {
+    let active = primary && s.folder == kind && s.mode == .Mail
+    let row_style = v.style(ui.Style {
+        bg: .Some(c_transparent())
+        hover_bg: .Some(c_hover())
+        pad: ui.Insets { left: z(43.0), right: z(14.0), top: 0.0, bottom: 0.0 }
+    })
+    let glyph_style = v.style(ui.Style {
+        font: ui.Font.sized(z(15.0), ui.FACE_USER)
+        color: .Some(if active { c_accent_soft() } else { ui.Color.from_rgb(0xc2c2c2u32, 1.0) })
+        text_align: .Some(ui.TextAlign.Center)
+    })
+    let label_style = v.style(ui.Style {
+        font: ui.Font.sized(z(16.0), if active { ui.FACE_MEDIUM } else { ui.FACE_REGULAR })
+        color: .Some(if active { c_accent_soft() } else { c_text() })
+    })
+    let edit_style = v.style(ui.Style {
+        font: ui.Font.sized(z(14.0), ui.FACE_USER)
+        color: .Some(ui.Color.from_rgb(0xc2c2c2u32, 1.0))
+    })
+    v.row("folder-${kind.name()}-${label}", ui.Box { w: .Fill, h: .Fixed(z(27.0)), style: row_style, align: .Center, gap: z(11.0) }) { mut v =>
+        v.on_click(Msg.SelectFolder { folder: kind })
+        v.col("folder-ico", ui.Box { w: .Fixed(z(18.0)), h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            v.text("glyph", folder_icon(kind), glyph_style)
+        }
+        v.text_box("label", label, .Fill, .Fixed(z(20.0)), label_style)
+        if active {
+            v.text("edit", ico_write(), edit_style)
+        }
+    }
+}
+
+fn draw_sidebar(s: AppState, mut v: ui.View<Msg>) {
     let side = v.style(ui.Style {
-        bg: .Some(c_panel())
-        border: .Some(c_border())
-        border_w: 1.0
-        pad: ui.Insets { left: 6.0, right: 6.0, top: 8.0, bottom: 8.0 }
+        bg: .Some(c_bg())
+    })
+    let header = v.style(ui.Style {
+        pad: ui.Insets { left: z(21.0), right: z(14.0), top: 0.0, bottom: 0.0 }
     })
     let heading = v.style(ui.Style {
-        font: ui.Font.sized(10.0, ui.FACE_MEDIUM)
-        color: .Some(c_muted())
+        font: ui.Font.sized(z(14.0), ui.FACE_MEDIUM)
+        color: .Some(ui.Color.from_rgb(0xbdbdbdu32, 1.0))
     })
-    let account_style = v.style(ui.Style {
-        font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD)
-        color: .Some(c_ink())
+    let header_ico = v.style(ui.Style {
+        font: ui.Font.sized(z(15.0), ui.FACE_USER)
+        color: .Some(ui.Color.from_rgb(0xd6d6d6u32, 1.0))
+        text_align: .Some(ui.TextAlign.Center)
     })
-    let chevron = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(c_muted()) })
-    let account_glyph = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(c_accent()) })
-    v.col("folders", ui.Box { w: .Fixed(230.0), h: .Fill, style: side, gap: 2.0 }) { mut v =>
-        v.row("folders-header", ui.Box { w: .Fill, h: .Fixed(30.0), align: .Center, gap: 6.0, pad: ui.Insets { left: 10.0, right: 8.0, top: 0.0, bottom: 0.0 } }) { mut v =>
+    v.col("sidebar", ui.Box { w: .Fixed(z(237.0)), h: .Fill, style: side, gap: 0.0 }) { mut v =>
+        v.row("folders-header", ui.Box { w: .Fill, h: .Fixed(z(34.0)), style: header, align: .Center, gap: z(4.0) }) { mut v =>
             v.text("folders-title", "FOLDERS", heading)
             v.spacer("sp", .Fill, .Fixed(1.0))
-            v.text("collapse", "‹", chevron)
-            v.text("add-folder", "+", chevron)
-        }
-        v.row("account-head", ui.Box { w: .Fill, h: .Fixed(32.0), align: .Center, gap: 7.0, pad: ui.Insets { left: 10.0, right: 8.0, top: 2.0, bottom: 2.0 } }) { mut v =>
-            v.text("chev", "⌄", chevron)
-            v.text("account-icon", "✉", account_glyph)
-            v.text("account-name", "Local Folders", account_style)
-        }
-        v.col("folder-list", ui.Box { w: .Fill, h: .Hug, gap: 1.0 }) { mut v =>
-            for kind in all_folders() {
-                folder_row(s, mut v, kind, 0u64)
+            v.col("folders-collapse", ui.Box { w: .Fixed(z(24.0)), h: .Fixed(z(24.0)), align: .Center, justify: .Center }) { mut v =>
+                v.on_click(Msg.ClearQuery)
+                v.text("glyph", ico_chev_left(), header_ico)
+            }
+            v.col("folders-add", ui.Box { w: .Fixed(z(24.0)), h: .Fixed(z(24.0)), align: .Center, justify: .Center }) { mut v =>
+                v.on_click(Msg.NewMessage)
+                v.text("glyph", ico_plus(), header_ico)
             }
         }
-        v.spacer("side-grow", .Fill, .Fill)
+        v.scroll("folders-scroll", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.col("folders-list", ui.Box { w: .Fill, h: .Hug, gap: 0.0 }) { mut v =>
+                account_group(s, mut v, "All accounts", "", "Inbox|Sent|Drafts|Trash", true)
+                account_group(s, mut v, "alex@example.com", "", "Inbox|Sent|Drafts|Trash|Archive", false)
+                account_group(s, mut v, "hello@example.org", "", "Inbox|Sent|Drafts", false)
+                account_group(s, mut v, "team@example.net", "", "Inbox|Sent|Trash", false)
+                account_group(s, mut v, "studio@example.com", "", "Inbox|Sent|Drafts", false)
+                account_group(s, mut v, "support@example.org", "", "Inbox|Drafts", false)
+            }
+        }
     }
 }
 
-fn draw_list(s: AppState, mut v: ui.View<Msg>, t: ui.Theme, divider: ui.Color, accent: ui.Color) {
-    let panel = v.style(ui.Style {
-        bg: .Some(c_panel())
-        border: .Some(c_border())
+fn draw_list(s: AppState, mut v: ui.View<Msg>) {
+    let panel = v.style(ui.Style { bg: .Some(c_bg()) })
+    let path_style = v.style(ui.Style {
+        font: ui.Font.sized(z(16.0), ui.FACE_SEMIBOLD)
+        color: .Some(c_ink())
+    })
+    let count_style = v.style(ui.Style {
+        font: ui.Font.sized(z(13.0), ui.FACE_REGULAR)
+        color: .Some(c_muted())
+    })
+    let filter_pill = v.style(ui.Style {
+        bg: .Some(c_field())
+        border: .Some(c_field_border())
         border_w: 1.0
+        radius: 4.0
+        pad: ui.Insets { left: z(8.0), right: z(6.0), top: z(1.0), bottom: z(1.0) }
     })
-    let list_head = v.style(ui.Style {
-        bg: .Some(c_panel())
-        pad: ui.Insets { left: 12.0, right: 12.0, top: 7.0, bottom: 5.0 }
-    })
-    let path_style = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD), color: .Some(c_ink()) })
-    let count_style = v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_REGULAR), color: .Some(c_muted()) })
-    let filter_bar = v.style(ui.Style {
-        bg: .Some(c_panel())
-        pad: ui.Insets { left: 10.0, right: 10.0, top: 2.0, bottom: 6.0 }
+    let filter_icon = v.style(ui.Style {
+        font: ui.Font.sized(z(14.0), ui.FACE_USER)
+        color: .Some(c_muted())
     })
     let filter_field = v.style(ui.Style {
-        bg: .Some(ui.Color.from_rgb(0x28282eu32, 1.0))
-        border: .Some(ui.Color.from_rgb(0x3a3a42u32, 1.0))
-        border_w: 1.0
-        radius: 13.0
-        pad: ui.Insets.xy(10.0, 4.0)
+        bg: .Some(c_transparent())
+        pad: ui.Insets.xy(0.0, 0.0)
         color: .Some(c_ink())
-        font: ui.Font.sized(12.0, ui.FACE_REGULAR)
+        font: ui.Font.sized(z(15.0), ui.FACE_REGULAR)
     })
     let chip = v.style(ui.Style {
-        bg: .Some(ui.Color.from_rgb(0x28282eu32, 1.0))
-        hover_bg: .Some(ui.Color.from_rgb(0x34343cu32, 1.0))
-        border: .Some(ui.Color.from_rgb(0x3a3a42u32, 1.0))
+        bg: .Some(c_field())
+        hover_bg: .Some(ui.Color.from_rgb(0x1f1f1fu32, 1.0))
+        border: .Some(c_field_border())
         border_w: 1.0
-        radius: 13.0
-        pad: ui.Insets.xy(10.0, 4.0)
-        color: .Some(ui.Color.from_rgb(0xc7c7d0u32, 1.0))
-        font: ui.Font.sized(11.5, ui.FACE_REGULAR)
+        radius: 4.0
+        color: .Some(c_ink())
+        font: ui.Font.sized(z(15.0), ui.FACE_REGULAR)
+        text_align: .Some(ui.TextAlign.Center)
     })
     let table_head = v.style(ui.Style {
-        bg: .Some(ui.Color.from_rgb(0x27272cu32, 1.0))
-        border: .Some(c_border())
-        border_w: 1.0
-        pad: ui.Insets { left: 8.0, right: 8.0, top: 0.0, bottom: 0.0 }
+        bg: .Some(c_head())
+        pad: ui.Insets { left: z(14.0), right: z(14.0), top: 0.0, bottom: 0.0 }
     })
-    let th_style = v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_MEDIUM), color: .Some(ui.Color.from_rgb(0xb9b9c4u32, 1.0)) })
-    let empty_style = v.style(ui.Style { font: ui.Font.sized(12.5, ui.FACE_REGULAR), color: .Some(c_muted()), text_align: .Some(ui.TextAlign.Center) })
-    let count_label = if s.visible.len() == 1u64 { "1 message" } else { "${s.visible.len()} messages" }
-    let total_label = if s.visible.len() == 1u64 { "1" } else { "${s.visible.len()}" }
-    v.col("list", ui.Box { w: .Fixed(600.0), h: .Fill, style: panel }) { mut v =>
-        v.row("list-header", ui.Box { w: .Fill, h: .Fixed(38.0), style: list_head, align: .Center, gap: 9.0 }) { mut v =>
-            v.text("path", "Local Folders / ${s.folder.name()}", path_style)
+    let th_style = v.style(ui.Style {
+        font: ui.Font.sized(z(14.0), ui.FACE_MEDIUM)
+        color: .Some(ui.Color.from_rgb(0xc7c7c7u32, 1.0))
+    })
+    let th_date = v.style(ui.Style {
+        font: ui.Font.sized(z(14.0), ui.FACE_MEDIUM)
+        color: .Some(c_accent_soft())
+        text_align: .Some(ui.TextAlign.Right)
+    })
+    let line_style = v.style(ui.Style { bg: .Some(c_border()) })
+    let empty_style = v.style(ui.Style {
+        font: ui.Font.sized(z(15.0), ui.FACE_REGULAR)
+        color: .Some(c_muted())
+        text_align: .Some(ui.TextAlign.Center)
+    })
+    let total_label = "${s.visible.len()}"
+    v.col("list", ui.Box { w: .Fixed(z(700.0)), h: .Fill, style: panel, gap: 0.0 }) { mut v =>
+        v.row("list-header", ui.Box { w: .Fill, h: .Fixed(z(34.0)), align: .Center, gap: z(8.0), pad: ui.Insets { left: z(14.0), right: z(14.0), top: 0.0, bottom: 0.0 } }) { mut v =>
+            v.text("path", "Local Folders/${s.folder.name()}", path_style)
             v.text("count", "${total_label} messages", count_style)
-            v.spacer("sp", .Fill, .Fixed(1.0))
         }
-        v.row("filter-row", ui.Box { w: .Fill, h: .Fixed(38.0), style: filter_bar, align: .Center, gap: 6.0 }) { mut v =>
-            v.field("filter-messages", "Filter messages", s.query.clone(), ui.FieldSpec { w: .Fill, h: .Fixed(28.0), font: .Some(ui.Font.sized(12.0, ui.FACE_REGULAR)), style: filter_field }, |move value| .SetQuery { value })
-            v.text("chip-unread", "Unread", chip)
-            v.text("chip-starred", "Starred", chip)
-            v.text("chip-attach", "Attachments", chip)
-            v.text("chip-threads", "Threads", chip)
+        v.rect("list-line1", ui.Box { w: .Fill, h: .Fixed(z(1.0)), style: line_style })
+        v.row("filter-row", ui.Box { w: .Fill, h: .Fixed(z(36.0)), align: .Center, gap: z(6.0), pad: ui.Insets { left: z(10.0), right: z(10.0), top: 0.0, bottom: 0.0 } }) { mut v =>
+            v.row("filter-pill", ui.Box { w: .Fixed(z(202.0)), h: .Fixed(z(29.0)), style: filter_pill, align: .Center, gap: z(6.0) }) { mut v =>
+                v.text("filter-icon", ico_filter(), filter_icon)
+                v.field("filter-messages", "Filter messages", s.query.clone(), ui.FieldSpec { w: .Fill, h: .Fixed(z(23.0)), font: .Some(ui.Font.sized(z(15.0), ui.FACE_REGULAR)), style: filter_field }, |move value| .SetQuery { value })
+            }
+            v.text_box("chip-unread", "Unread", .Fixed(z(69.0)), .Fixed(z(29.0)), chip)
+            v.text_box("chip-starred", "Starred", .Fixed(z(78.0)), .Fixed(z(29.0)), chip)
+            v.text_box("chip-attach", "Attachments", .Fixed(z(115.0)), .Fixed(z(29.0)), chip)
+            v.text_box("chip-threads", "Threads", .Fixed(z(78.0)), .Fixed(z(29.0)), chip)
         }
-        v.row("table-head", ui.Box { w: .Fill, h: .Fixed(28.0), style: table_head, align: .Center, gap: 0.0 }) { mut v =>
-            v.col("th-mark", ui.Box { w: .Fixed(22.0), h: .Fill, justify: .Center }) { mut v => v.text("h", "", th_style) }
-            v.col("th-from", ui.Box { w: .Fixed(150.0), h: .Fill, justify: .Center }) { mut v => v.text("h", "From", th_style) }
-            v.col("th-subject", ui.Box { w: .Fill, h: .Fill, justify: .Center }) { mut v => v.text("h", "Subject", th_style) }
-            v.col("th-date", ui.Box { w: .Fixed(88.0), h: .Fill, justify: .Center, align: .End }) { mut v => v.text("h", "Date ↓", th_style) }
+        v.rect("list-line2", ui.Box { w: .Fill, h: .Fixed(z(1.0)), style: line_style })
+        v.row("table-head", ui.Box { w: .Fill, h: .Fixed(z(27.0)), style: table_head, align: .Center, gap: 0.0 }) { mut v =>
+            v.col("th-mark", ui.Box { w: .Fixed(z(50.0)), h: .Fill, justify: .Center }) { mut v =>
+                v.text("h", "", th_style)
+            }
+            v.col("th-from", ui.Box { w: .Fixed(z(206.0)), h: .Fill, justify: .Center }) { mut v =>
+                v.text("h", "From", th_style)
+            }
+            v.col("th-subject", ui.Box { w: .Fill, h: .Fill, justify: .Center }) { mut v =>
+                v.text("h", "Subject", th_style)
+            }
+            v.col("th-date", ui.Box { w: .Fixed(z(92.0)), h: .Fill, justify: .Center, align: .End }) { mut v =>
+                v.text("h", "Date ↓", th_date)
+            }
         }
         v.scroll("messages", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             v.col("message-rows", ui.Box { w: .Fill, h: .Hug, gap: 0.0 }) { mut v =>
                 if s.visible.len() == 0u64 {
-                    v.col("empty-list", ui.Box { w: .Fill, h: .Fixed(180.0), align: .Center, justify: .Center }) { mut v =>
+                    v.col("empty-list", ui.Box { w: .Fill, h: .Fixed(z(200.0)), align: .Center, justify: .Center }) { mut v =>
                         v.text("empty-list-text", if s.query.len() > 0u64 { "No messages match your search" } else { "No messages in this folder" }, empty_style)
                     }
                 }
@@ -819,52 +948,44 @@ fn draw_list(s: AppState, mut v: ui.View<Msg>, t: ui.Theme, divider: ui.Color, a
                     let msg_idx = s.visible[pos]
                     let m = s.store.messages[msg_idx]
                     let is_selected = pos == s.selected
+                    let unread = m.flags.is_unread()
                     let row_style = v.style(ui.Style {
-                        bg: .Some(if is_selected {
-                            c_selected()
-                        } else if pos % 2u64 == 0u64 {
-                            ui.Color.from_rgb(0x1e1e21u32, 1.0)
-                        } else {
-                            ui.Color.from_rgb(0x202024u32, 1.0)
-                        })
+                        bg: .Some(if is_selected { c_selected() } else { c_bg() })
                         hover_bg: .Some(if is_selected { c_selected() } else { c_hover() })
-                        pad: ui.Insets { left: 8.0, right: 8.0, top: 0.0, bottom: 0.0 }
+                        pad: ui.Insets { left: z(14.0), right: z(14.0), top: 0.0, bottom: 0.0 }
                     })
-                    let meta_style = v.style(ui.Style {
-                        font: ui.Font.sized(11.0, ui.FACE_REGULAR)
-                        color: .Some(if is_selected { ui.Color.from_rgb(0xcfe0f8u32, 1.0) } else { ui.Color.from_rgb(0x9b9ba6u32, 1.0) })
+                    let marker_style = v.style(ui.Style {
+                        font: ui.Font.sized(z(14.0), ui.FACE_USER)
+                        color: .Some(if m.flags.flagged { ui.Color.from_rgb(0xe0b341u32, 1.0) } else if is_selected { ui.Color.from_rgb(0x7f93afu32, 1.0) } else { ui.Color.from_rgb(0x8a8a8au32, 1.0) })
+                        text_align: .Some(ui.TextAlign.Center)
                     })
                     let from_style = v.style(ui.Style {
-                        font: ui.Font.sized(12.5, if m.flags.is_unread() { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR })
-                        color: .Some(if is_selected { ui.Color.from_rgb(0xffffffffu32, 1.0) } else if m.flags.is_unread() { ui.Color.from_rgb(0xe4e4eau32, 1.0) } else { ui.Color.from_rgb(0xb9b9c4u32, 1.0) })
+                        font: ui.Font.sized(z(16.0), ui.FACE_SEMIBOLD)
+                        color: .Some(if is_selected { c_ink() } else if unread { c_ink() } else { ui.Color.from_rgb(0xc7c7c7u32, 1.0) })
                     })
                     let subject_style = v.style(ui.Style {
-                        font: ui.Font.sized(12.5, if m.flags.is_unread() { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR })
-                        color: .Some(if is_selected { ui.Color.from_rgb(0xffffffffu32, 1.0) } else if m.flags.is_unread() { ui.Color.from_rgb(0xe4e4eau32, 1.0) } else { ui.Color.from_rgb(0xb9b9c4u32, 1.0) })
+                        font: ui.Font.sized(z(16.0), if unread { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR })
+                        color: .Some(if is_selected { c_ink() } else if unread { c_ink() } else { ui.Color.from_rgb(0xc7c7c7u32, 1.0) })
                     })
                     let date_style = v.style(ui.Style {
-                        font: ui.Font.sized(11.0, ui.FACE_REGULAR)
-                        color: .Some(if is_selected { ui.Color.from_rgb(0xcfe0f8u32, 1.0) } else { ui.Color.from_rgb(0x9b9ba6u32, 1.0) })
+                        font: ui.Font.sized(z(14.0), ui.FACE_REGULAR)
+                        color: .Some(if is_selected { ui.Color.from_rgb(0xcfd9e8u32, 1.0) } else { ui.Color.from_rgb(0xb3b3b3u32, 1.0) })
                         text_align: .Some(ui.TextAlign.Right)
                     })
-                    let mark_style = v.style(ui.Style {
-                        font: ui.Font.sized(11.0, ui.FACE_REGULAR)
-                        color: .Some(if m.flags.flagged { ui.Color.from_rgb(0xe0b341u32, 1.0) } else if m.flags.is_unread() { ui.Color.from_rgb(0x8ab4f8u32, 1.0) } else { ui.Color.from_rgb(0x00000000u32, 0.0) })
-                    })
-                    let mark = if m.flags.flagged { "★" } else if m.flags.is_unread() { "✉" } else { "" }
-                    v.row("row-${pos}", ui.Box { w: .Fill, h: .Fixed(32.0), style: row_style, align: .Center, gap: 0.0 }) { mut v =>
+                    let marker = if m.flags.flagged { ico_star_fill() } else { ico_unfavorite() }
+                    v.row("row-${pos}", ui.Box { w: .Fill, h: .Fixed(z(30.0)), style: row_style, align: .Center, gap: 0.0 }) { mut v =>
                         v.on_click(Msg.Select(pos))
-                        v.col("mark-col", ui.Box { w: .Fixed(22.0), h: .Fill, justify: .Center }) { mut v =>
-                            v.text("mark", mark, mark_style)
+                        v.col("mark-col", ui.Box { w: .Fixed(z(50.0)), h: .Fill, justify: .Center, align: .Center }) { mut v =>
+                            v.text("mark", marker, marker_style)
                         }
-                        v.col("from-col", ui.Box { w: .Fixed(150.0), h: .Fill, justify: .Center }) { mut v =>
-                            v.text_box("from", sender_name(m.from), .Fixed(142.0), .Fixed(18.0), from_style)
+                        v.col("from-col", ui.Box { w: .Fixed(z(206.0)), h: .Fill, justify: .Center }) { mut v =>
+                            v.text_box("from", clip_text(m.from, 18u64), .Fixed(z(198.0)), .Fixed(z(20.0)), from_style)
                         }
                         v.col("subject-col", ui.Box { w: .Fill, h: .Fill, justify: .Center }) { mut v =>
-                            v.text_box("subject", m.subject, .Fill, .Fixed(18.0), subject_style)
+                            v.text_box("subject", clip_text(m.subject, 43u64), .Fill, .Fixed(z(20.0)), subject_style)
                         }
-                        v.col("date-col", ui.Box { w: .Fixed(88.0), h: .Fill, justify: .Center, align: .End }) { mut v =>
-                            v.text_box("date", table_date(m.date_header), .Fixed(86.0), .Fixed(18.0), date_style)
+                        v.col("date-col", ui.Box { w: .Fixed(z(92.0)), h: .Fill, justify: .Center, align: .End }) { mut v =>
+                            v.text_box("date", table_date(m.date_header), .Fixed(z(88.0)), .Fixed(z(20.0)), date_style)
                         }
                     }
                 }
@@ -873,72 +994,106 @@ fn draw_list(s: AppState, mut v: ui.View<Msg>, t: ui.Theme, divider: ui.Color, a
     }
 }
 
-fn draw_reading(s: AppState, mut v: ui.View<Msg>, t: ui.Theme, divider: ui.Color) {
-    let panel = v.style(ui.Style {
-        bg: .Some(c_panel())
-        border: .Some(c_border())
-        border_w: 1.0
-        pad: ui.Insets { left: 18.0, right: 18.0, top: 12.0, bottom: 12.0 }
+fn draw_reading(s: AppState, mut v: ui.View<Msg>) {
+    let panel = v.style(ui.Style { bg: .Some(c_bg()) })
+    let subject_style = v.style(ui.Style {
+        font: ui.Font.sized(z(27.5), ui.FACE_SEMIBOLD)
+        color: .Some(c_ink())
     })
-    let subject_style = v.style(ui.Style { font: ui.Font.sized(20.0, ui.FACE_SEMIBOLD), color: .Some(c_ink()) })
-    let sender_style = v.style(ui.Style { font: ui.Font.sized(13.5, ui.FACE_SEMIBOLD), color: .Some(c_ink()) })
-    let meta_style = v.style(ui.Style { font: ui.Font.sized(11.5, ui.FACE_REGULAR), color: .Some(c_muted()) })
-    let body_style = v.style(ui.Style { font: ui.Font.sized(13.5, ui.FACE_REGULAR), color: .Some(ui.Color.from_rgb(0xd6d6deu32, 1.0)) })
-    let empty_style = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: .Some(c_muted()), text_align: .Some(ui.TextAlign.Center) })
-    let icon_style = v.style(ui.Style {
-        bg: .Some(ui.Color.from_rgb(0x00000000u32, 0.0))
+    let sender_style = v.style(ui.Style {
+        font: ui.Font.sized(z(18.0), ui.FACE_SEMIBOLD)
+        color: .Some(c_ink())
+    })
+    let meta_style = v.style(ui.Style {
+        font: ui.Font.sized(z(15.5), ui.FACE_REGULAR)
+        color: .Some(c_muted())
+    })
+    let body_style = v.style(ui.Style {
+        font: ui.Font.sized(z(17.0), ui.FACE_REGULAR)
+        color: .Some(ui.Color.from_rgb(0xf2f2f2u32, 1.0))
+    })
+    let empty_style = v.style(ui.Style {
+        font: ui.Font.sized(z(15.0), ui.FACE_REGULAR)
+        color: .Some(c_muted())
+        text_align: .Some(ui.TextAlign.Center)
+    })
+    let icon_btn = v.style(ui.Style {
+        bg: .Some(c_transparent())
         hover_bg: .Some(c_hover())
-        color: .Some(ui.Color.from_rgb(0xc9c9d2u32, 1.0))
-        radius: 6.0
-        pad: ui.Insets.xy(9.0, 5.0)
-        font: ui.Font.sized(14.0, ui.FACE_REGULAR)
+        radius: 4.0
+        font: ui.Font.sized(z(18.0), ui.FACE_USER)
+        color: .Some(ui.Color.from_rgb(0xf0f0f0u32, 1.0))
         text_align: .Some(ui.TextAlign.Center)
     })
-    let danger_icon = v.style(ui.Style {
-        bg: .Some(ui.Color.from_rgb(0x00000000u32, 0.0))
+    let danger_btn = v.style(ui.Style {
+        bg: .Some(c_transparent())
         hover_bg: .Some(ui.Color.from_rgb(0x4a2628u32, 1.0))
-        color: .Some(ui.Color.from_rgb(0xeb8b8bu32, 1.0))
-        radius: 6.0
-        pad: ui.Insets.xy(9.0, 5.0)
-        font: ui.Font.sized(14.0, ui.FACE_REGULAR)
+        radius: 4.0
+        font: ui.Font.sized(z(18.0), ui.FACE_USER)
+        color: .Some(ui.Color.from_rgb(0xf0f0f0u32, 1.0))
         text_align: .Some(ui.TextAlign.Center)
     })
-    v.col("reading", ui.Box { w: .Fill, h: .Fill, style: panel, gap: 11.0 }) { mut v =>
+    let avatar_style = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(0x133144u32, 1.0))
+        corners: .Circle
+    })
+    let initials_style = v.style(ui.Style {
+        font: ui.Font.sized(z(18.0), ui.FACE_REGULAR)
+        color: .Some(ui.Color.from_rgb(0xcfe6ffu32, 1.0))
+        text_align: .Some(ui.TextAlign.Center)
+    })
+    let line_style = v.style(ui.Style { bg: .Some(c_border()) })
+    let chip_box = v.style(ui.Style {
+        bg: .Some(c_field())
+        border: .Some(c_field_border())
+        border_w: 1.0
+        radius: 6.0
+        pad: ui.Insets { left: z(10.0), right: z(10.0), top: z(4.0), bottom: z(4.0) }
+    })
+    let chip_icon = v.style(ui.Style {
+        font: ui.Font.sized(z(13.0), ui.FACE_USER)
+        color: .Some(c_muted())
+    })
+    let chip_text = v.style(ui.Style {
+        font: ui.Font.sized(z(13.5), ui.FACE_REGULAR)
+        color: .Some(c_muted())
+    })
+    v.col("reading", ui.Box { w: .Fill, h: .Fill, style: panel, gap: 0.0 }) { mut v =>
         if selected_message_index(s) is .Some(idx) {
             let m = s.store.messages[idx]
-            v.row("reading-actions", ui.Box { w: .Fill, h: .Fixed(30.0), align: .Center, gap: 3.0 }) { mut v =>
-                v.button_styled("reply", "↩", icon_style, Msg.ReplySelected)
-                v.button_styled("forward", "➜", icon_style, Msg.ForwardSelected)
-                v.button_styled("star", if m.flags.flagged { "★" } else { "☆" }, icon_style, Msg.ToggleStar)
-                v.button_styled("read", if m.flags.is_unread() { "✉" } else { "✓" }, icon_style, Msg.ToggleRead)
-                v.button_styled("archive", "▤", icon_style, Msg.ArchiveSelected)
-                v.button_styled("move-trash", "↘", icon_style, Msg.ArchiveSelected)
-                v.spacer("sp", .Fill, .Fixed(1.0))
-                v.button_styled("delete", "✕", danger_icon, Msg.DeleteSelected)
-            }
-            v.text("read-subject", m.subject, subject_style)
-            v.row("read-header", ui.Box { w: .Fill, h: .Hug, align: .Start, gap: 10.0, pad: ui.Insets { left: 0.0, right: 0.0, top: 2.0, bottom: 0.0 } }) { mut v =>
-                v.col("read-avatar", ui.Box {
-                    w: .Fixed(38.0)
-                    h: .Fixed(38.0)
-                    align: .Center
-                    justify: .Center
-                    style: v.style(ui.Style { bg: .Some(avatar_color(m.from)), corners: .Capsule })
-                }) { mut v =>
-                    v.text("initials", initials_for(m.from), v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_BOLD), color: .Some(ui.Color.from_rgb(0xffffffffu32, 1.0)), text_align: .Some(ui.TextAlign.Center) }))
-                }
-                v.col("read-meta-col", ui.Box { w: .Fill, h: .Hug, gap: 3.0 }) { mut v =>
-                    v.row("read-from-line", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 6.0 }) { mut v =>
-                        v.text("read-from", m.from, sender_style)
-                        v.spacer("sp", .Fill, .Fixed(1.0))
-                        v.text("read-date", table_date(m.date_header), meta_style)
+            v.col("reading-top", ui.Box { w: .Fill, h: .Hug, gap: 0.0, pad: ui.Insets { left: z(34.0), right: z(0.0), top: z(14.0), bottom: 0.0 } }) { mut v =>
+                v.text("read-subject", m.subject, subject_style)
+                v.row("read-header", ui.Box { w: .Fill, h: .Hug, align: .Start, gap: z(14.0), pad: ui.Insets { left: 0.0, right: z(8.0), top: z(14.0), bottom: 0.0 } }) { mut v =>
+                    v.col("read-avatar", ui.Box { w: .Fixed(z(50.0)), h: .Fixed(z(50.0)), align: .Center, justify: .Center, style: avatar_style }) { mut v =>
+                        v.text("initials", initials_for(m.from), initials_style)
                     }
-                    v.text("read-to", "to ${m.to}", meta_style)
+                    v.col("read-meta-col", ui.Box { w: .Fill, h: .Hug, gap: z(2.0) }) { mut v =>
+                        v.text_box("read-from", m.from, .Fill, .Fixed(z(23.0)), sender_style)
+                        v.row("read-to-line", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: z(6.0) }) { mut v =>
+                            v.text_box("read-to", "to ${m.to}", .Fill, .Fixed(z(20.0)), meta_style)
+                            v.text("read-date", table_date(m.date_header), meta_style)
+                        }
+                    }
+                }
+                v.row("reading-actions", ui.Box { w: .Fill, h: .Fixed(z(54.0)), align: .Center, gap: z(10.0), pad: ui.Insets { left: 0.0, right: z(8.0), top: z(8.0), bottom: 0.0 } }) { mut v =>
+                    v.button_box("reply", ico_reply(), .Fixed(z(34.0)), .Fixed(z(34.0)), icon_btn, Msg.ReplySelected)
+                    v.button_box("reply-all", ico_reply_all(), .Fixed(z(34.0)), .Fixed(z(34.0)), icon_btn, Msg.ReplySelected)
+                    v.button_box("forward", ico_forward(), .Fixed(z(34.0)), .Fixed(z(34.0)), icon_btn, Msg.ForwardSelected)
+                    v.button_box("star", if m.flags.flagged { ico_star_fill() } else { ico_star() }, .Fixed(z(34.0)), .Fixed(z(34.0)), icon_btn, Msg.ToggleStar)
+                    v.button_box("archive", ico_archive(), .Fixed(z(34.0)), .Fixed(z(34.0)), icon_btn, Msg.ArchiveSelected)
+                    v.button_box("read", ico_mail(), .Fixed(z(34.0)), .Fixed(z(34.0)), icon_btn, Msg.ToggleRead)
+                    v.button_box("delete", ico_delete(), .Fixed(z(34.0)), .Fixed(z(34.0)), danger_btn, Msg.DeleteSelected)
                 }
             }
-            v.rect("divider", ui.Box { w: .Fill, h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(c_border()) }) })
+            v.rect("read-divider", ui.Box { w: .Fill, h: .Fixed(z(1.0)), style: line_style })
             v.scroll("read-scroll", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-                v.text("read-body", m.body, body_style)
+                v.col("read-body-col", ui.Box { w: .Fill, h: .Hug, gap: z(12.0), pad: ui.Insets { left: z(34.0), right: z(22.0), top: z(14.0), bottom: z(24.0) } }) { mut v =>
+                    v.row("load-chip-box", ui.Box { w: .Hug, h: .Hug, style: chip_box, align: .Center, gap: z(7.0) }) { mut v =>
+                        v.text("load-icon", ico_image(), chip_icon)
+                        v.text("load-text", "Load 10 images", chip_text)
+                    }
+                    v.text("read-body", m.body, body_style)
+                }
             }
         } else {
             v.col("no-selection-pane", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
@@ -948,175 +1103,172 @@ fn draw_reading(s: AppState, mut v: ui.View<Msg>, t: ui.Theme, divider: ui.Color
     }
 }
 
-fn draw_compose(s: AppState, mut v: ui.View<Msg>, t: ui.Theme, divider: ui.Color, accent: ui.Color) {
+fn draw_compose(s: AppState, mut v: ui.View<Msg>) {
     let page = v.style(ui.Style {
-        bg: .Some(c_panel())
-        pad: ui.Insets { left: 26.0, right: 26.0, top: 20.0, bottom: 20.0 }
+        bg: .Some(c_bg())
+        pad: ui.Insets { left: z(26.0), right: z(26.0), top: z(20.0), bottom: z(20.0) }
     })
     let card = v.style(ui.Style {
-        bg: .Some(c_panel_alt())
+        bg: .Some(c_bg())
         border: .Some(c_border())
         border_w: 1.0
-        radius: 8.0
-        pad: ui.Insets { left: 20.0, right: 20.0, top: 18.0, bottom: 18.0 }
+        pad: ui.Insets { left: z(22.0), right: z(22.0), top: z(18.0), bottom: z(18.0) }
     })
-    let title_style = v.style(ui.Style { font: ui.Font.sized(18.0, ui.FACE_SEMIBOLD), color: .Some(c_ink()) })
-    let subtitle = v.style(ui.Style { font: ui.Font.sized(11.5, ui.FACE_REGULAR), color: .Some(c_muted()) })
-    let label_style = v.style(ui.Style { font: ui.Font.sized(10.0, ui.FACE_BOLD), color: .Some(c_muted()) })
+    let title_style = v.style(ui.Style { font: ui.Font.sized(z(20.0), ui.FACE_SEMIBOLD), color: .Some(c_ink()) })
+    let subtitle = v.style(ui.Style { font: ui.Font.sized(z(13.0), ui.FACE_REGULAR), color: .Some(c_muted()) })
+    let label_style = v.style(ui.Style { font: ui.Font.sized(z(12.0), ui.FACE_SEMIBOLD), color: .Some(c_muted()) })
     let field_style = v.style(ui.Style {
-        bg: .Some(ui.Color.from_rgb(0x19191cu32, 1.0))
-        border: .Some(ui.Color.from_rgb(0x3a3a42u32, 1.0))
+        bg: .Some(c_field())
+        border: .Some(c_field_border())
         border_w: 1.0
-        radius: 5.0
-        pad: ui.Insets.xy(10.0, 6.0)
+        radius: 4.0
+        pad: ui.Insets { left: z(10.0), right: z(10.0), top: z(6.0), bottom: z(6.0) }
         color: .Some(c_ink())
-        font: ui.Font.sized(12.5, ui.FACE_REGULAR)
+        font: ui.Font.sized(z(15.0), ui.FACE_REGULAR)
     })
     let primary = v.style(ui.Style {
         bg: .Some(c_accent())
         hover_bg: .Some(c_accent_hover())
         color: .Some(ui.Color.from_rgb(0xffffffffu32, 1.0))
-        radius: 6.0
-        pad: ui.Insets.xy(16.0, 7.0)
-        font: ui.Font.sized(12.5, ui.FACE_SEMIBOLD)
+        radius: 4.0
+        pad: ui.Insets.xy(z(15.0), z(7.0))
+        font: ui.Font.sized(z(14.5), ui.FACE_MEDIUM)
     })
     let ghost = v.style(ui.Style {
-        bg: .Some(ui.Color.from_rgb(0x2b2b31u32, 1.0))
-        hover_bg: .Some(ui.Color.from_rgb(0x36363du32, 1.0))
-        border: .Some(ui.Color.from_rgb(0x3e3e46u32, 1.0))
+        bg: .Some(c_field())
+        hover_bg: .Some(c_hover())
+        border: .Some(c_field_border())
         border_w: 1.0
         color: .Some(c_ink())
-        radius: 6.0
-        pad: ui.Insets.xy(13.0, 7.0)
-        font: ui.Font.sized(12.0, ui.FACE_MEDIUM)
+        radius: 4.0
+        pad: ui.Insets.xy(z(13.0), z(7.0))
+        font: ui.Font.sized(z(14.5), ui.FACE_REGULAR)
     })
     v.col("compose-page", ui.Box { w: .Fill, h: .Fill, style: page, align: .Center }) { mut v =>
-        v.col("compose-card", ui.Box { w: .Fill, max_w: 1060.0, h: .Fill, style: card, gap: 12.0 }) { mut v =>
-            v.row("compose-head", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 9.0 }) { mut v =>
-                v.col("compose-icon", ui.Box { w: .Fixed(30.0), h: .Fixed(30.0), align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(c_accent()), radius: 6.0 }) }) { mut v =>
-                    v.text("glyph", "✎", v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_BOLD), color: .Some(ui.Color.from_rgb(0xffffffffu32, 1.0)), text_align: .Some(ui.TextAlign.Center) }))
-                }
-                v.col("compose-title-col", ui.Box { w: .Hug, h: .Hug, gap: 1.0 }) { mut v =>
-                    v.text("compose-title", if s.compose_reply_key.len() > 0u64 { "Reply" } else { "Write" }, title_style)
-                    v.text("compose-subtitle", if s.compose_reply_key.len() > 0u64 { "Replying from your local mailbox" } else { "Compose a plain-text message" }, subtitle)
+        v.col("compose-card", ui.Box { w: .Fill, max_w: z(1060.0), h: .Fill, style: card, gap: z(13.0) }) { mut v =>
+            v.row("compose-head", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: z(9.0) }) { mut v =>
+                v.text("compose-title", if s.compose_reply_key.len() > 0u64 { "Reply" } else { "New Message" }, title_style)
+                v.spacer("sp", .Fill, .Fixed(1.0))
+                v.button_box("compose-close", "×", .Fixed(z(30.0)), .Fixed(z(30.0)), v.style(ui.Style { bg: .Some(c_field()), hover_bg: .Some(c_hover()), border: .Some(c_field_border()), border_w: 1.0, color: .Some(c_text()), radius: 4.0, font: ui.Font.sized(z(18.0), ui.FACE_REGULAR), text_align: .Some(ui.TextAlign.Center) }), Msg.CancelCompose)
+            }
+            v.row("from-row", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: z(10.0) }) { mut v =>
+                v.text("from-label", "From", subtitle)
+                v.row("from-chip", ui.Box { w: .Hug, h: .Hug, align: .Center, style: v.style(ui.Style { bg: .Some(c_accent()), radius: 4.0, pad: ui.Insets.xy(z(10.0), z(4.0)) }) }) { mut v =>
+                    v.text("from-value", "Alex <alex@example.com>", v.style(ui.Style { font: ui.Font.sized(z(14.0), ui.FACE_REGULAR), color: .Some(ui.Color.from_rgb(0xffffffffu32, 1.0)) }))
                 }
             }
-            v.row("compose-fields-top", ui.Box { w: .Fill, h: .Hug, gap: 10.0 }) { mut v =>
-                v.col("to-field", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
-                    v.text("to-label", "TO", label_style)
-                    v.field("compose-to", "Recipient email", s.compose_to.clone(), ui.FieldSpec { w: .Fill, h: .Fixed(34.0), font: .Some(ui.Font.sized(12.5, ui.FACE_REGULAR)), style: field_style }, |move value| .ComposeTo { value })
-                }
-                v.col("subject-field", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
-                    v.text("subject-label", "SUBJECT", label_style)
-                    v.field("compose-subject", "Subject", s.compose_subject.clone(), ui.FieldSpec { w: .Fill, h: .Fixed(34.0), font: .Some(ui.Font.sized(12.5, ui.FACE_REGULAR)), style: field_style }, |move value| .ComposeSubject { value })
-                }
+            v.row("to-row", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: z(10.0) }) { mut v =>
+                v.text_box("to-label", "To", .Fixed(z(58.0)), .Fixed(z(20.0)), subtitle)
+                v.field("compose-to", "name@example.com, ...", s.compose_to.clone(), ui.FieldSpec { w: .Fill, h: .Fixed(z(32.0)), font: .Some(ui.Font.sized(z(15.0), ui.FACE_REGULAR)), style: field_style }, |move value| .ComposeTo { value })
             }
-            v.col("body-field", ui.Box { w: .Fill, h: .Fill, gap: 4.0 }) { mut v =>
-                v.text("body-label", "MESSAGE", label_style)
-                v.field("compose-body", "Write your message", s.compose_body.clone(), ui.FieldSpec { w: .Fill, h: .Fill, font: .Some(ui.Font.sized(13.0, ui.FACE_REGULAR)), style: field_style }, |move value| .ComposeBody { value })
+            v.row("subject-row", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: z(10.0) }) { mut v =>
+                v.text_box("subject-label", "Subject", .Fixed(z(58.0)), .Fixed(z(20.0)), subtitle)
+                v.field("compose-subject", "Subject", s.compose_subject.clone(), ui.FieldSpec { w: .Fill, h: .Fixed(z(32.0)), font: .Some(ui.Font.sized(z(15.0), ui.FACE_REGULAR)), style: field_style }, |move value| .ComposeSubject { value })
             }
-            v.row("compose-actions", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 8.0 }) { mut v =>
+            v.col("body-field", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                v.field("compose-body", "Write your message...", s.compose_body.clone(), ui.FieldSpec { w: .Fill, h: .Fill, font: .Some(ui.Font.sized(z(15.0), ui.FACE_REGULAR)), style: field_style }, |move value| .ComposeBody { value })
+            }
+            v.row("compose-actions", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: z(8.0) }) { mut v =>
                 v.button_styled("send", "Send", primary, Msg.SendMessage)
                 v.button_styled("save-draft", "Save Draft", ghost, Msg.SaveDraft)
                 v.button_styled("cancel-compose", "Cancel", ghost, Msg.CancelCompose)
                 v.spacer("sp", .Fill, .Fixed(1.0))
-                v.text("compose-hint", "Sent mail is saved locally to Sent.mbox", subtitle)
+                v.text("compose-hint", "Ctrl+Enter sends. Sent mail is saved locally to Sent.mbox.", subtitle)
             }
         }
     }
 }
 
-fn draw_settings(s: AppState, mut v: ui.View<Msg>, t: ui.Theme, divider: ui.Color, accent: ui.Color) {
+fn draw_settings(s: AppState, mut v: ui.View<Msg>) {
     let page = v.style(ui.Style {
-        bg: .Some(c_panel())
-        pad: ui.Insets { left: 26.0, right: 26.0, top: 20.0, bottom: 20.0 }
+        bg: .Some(c_bg())
+        pad: ui.Insets { left: z(26.0), right: z(26.0), top: z(20.0), bottom: z(20.0) }
     })
-    let title_style = v.style(ui.Style { font: ui.Font.sized(22.0, ui.FACE_SEMIBOLD), color: .Some(c_ink()) })
-    let h2 = v.style(ui.Style { font: ui.Font.sized(14.0, ui.FACE_SEMIBOLD), color: .Some(c_ink()) })
-    let body = v.style(ui.Style { font: ui.Font.sized(12.5, ui.FACE_REGULAR), color: .Some(ui.Color.from_rgb(0xc7c7d0u32, 1.0)) })
-    let muted_style = v.style(ui.Style { font: ui.Font.sized(11.5, ui.FACE_REGULAR), color: .Some(c_muted()) })
-    let label_style = v.style(ui.Style { font: ui.Font.sized(10.0, ui.FACE_BOLD), color: .Some(c_muted()) })
+    let title_style = v.style(ui.Style { font: ui.Font.sized(z(24.0), ui.FACE_SEMIBOLD), color: .Some(c_ink()) })
+    let h2 = v.style(ui.Style { font: ui.Font.sized(z(16.0), ui.FACE_SEMIBOLD), color: .Some(c_ink()) })
+    let body = v.style(ui.Style { font: ui.Font.sized(z(14.0), ui.FACE_REGULAR), color: .Some(c_text()) })
+    let muted_style = v.style(ui.Style { font: ui.Font.sized(z(13.0), ui.FACE_REGULAR), color: .Some(c_muted()) })
+    let label_style = v.style(ui.Style { font: ui.Font.sized(z(12.0), ui.FACE_SEMIBOLD), color: .Some(c_muted()) })
     let card = v.style(ui.Style {
-        bg: .Some(c_panel_alt())
+        bg: .Some(ui.Color.from_rgb(0x151515u32, 1.0))
         border: .Some(c_border())
         border_w: 1.0
-        radius: 8.0
-        pad: ui.Insets.all(18.0)
+        pad: ui.Insets.all(z(18.0))
     })
     let field_style = v.style(ui.Style {
-        bg: .Some(ui.Color.from_rgb(0x19191cu32, 1.0))
-        border: .Some(ui.Color.from_rgb(0x3a3a42u32, 1.0))
+        bg: .Some(c_bg())
+        border: .Some(c_field_border())
         border_w: 1.0
-        radius: 5.0
-        pad: ui.Insets.xy(9.0, 5.0)
+        radius: 4.0
+        pad: ui.Insets.xy(z(9.0), z(5.0))
         color: .Some(c_ink())
-        font: ui.Font.sized(12.0, ui.FACE_REGULAR)
+        font: ui.Font.sized(z(14.0), ui.FACE_REGULAR)
     })
     let primary = v.style(ui.Style {
         bg: .Some(c_accent())
         hover_bg: .Some(c_accent_hover())
         color: .Some(ui.Color.from_rgb(0xffffffffu32, 1.0))
-        radius: 6.0
-        pad: ui.Insets.xy(13.0, 7.0)
-        font: ui.Font.sized(12.0, ui.FACE_SEMIBOLD)
+        radius: 4.0
+        pad: ui.Insets.xy(z(13.0), z(7.0))
+        font: ui.Font.sized(z(14.0), ui.FACE_MEDIUM)
     })
     let ghost = v.style(ui.Style {
-        bg: .Some(ui.Color.from_rgb(0x2b2b31u32, 1.0))
-        hover_bg: .Some(ui.Color.from_rgb(0x36363du32, 1.0))
-        border: .Some(ui.Color.from_rgb(0x3e3e46u32, 1.0))
+        bg: .Some(c_field())
+        hover_bg: .Some(c_hover())
+        border: .Some(c_field_border())
         border_w: 1.0
         color: .Some(c_ink())
-        radius: 6.0
-        pad: ui.Insets.xy(11.0, 6.0)
-        font: ui.Font.sized(11.5, ui.FACE_MEDIUM)
+        radius: 4.0
+        pad: ui.Insets.xy(z(11.0), z(6.0))
+        font: ui.Font.sized(z(13.5), ui.FACE_REGULAR)
     })
     let (inbox_total, inbox_unread) = s.store.folder_count(.Inbox)
-    let icon_box = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x28364eu32, 1.0)), radius: 6.0 })
-    let icon_text = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_BOLD), color: .Some(ui.Color.from_rgb(0x8ab4f8u32, 1.0)), text_align: .Some(ui.TextAlign.Center) })
+    let icon_box = v.style(ui.Style { bg: .Some(c_tab_active()), radius: 4.0 })
+    let icon_text = v.style(ui.Style { font: ui.Font.sized(z(15.0), ui.FACE_USER), color: .Some(c_accent_soft()), text_align: .Some(ui.TextAlign.Center) })
     v.scroll("settings-page", ui.Box { w: .Fill, h: .Fill, style: page }) { mut v =>
-        v.col("settings-content", ui.Box { w: .Fill, max_w: 1040.0, h: .Hug, gap: 14.0, align: .Center }) { mut v =>
-            v.row("settings-header", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 9.0 }) { mut v =>
-                v.col("settings-icon", ui.Box { w: .Fixed(32.0), h: .Fixed(32.0), style: icon_box, align: .Center, justify: .Center }) { mut v =>
-                    v.text("glyph", "⚙", icon_text)
+        v.col("settings-content", ui.Box { w: .Fill, max_w: z(1040.0), h: .Hug, gap: z(14.0), align: .Center }) { mut v =>
+            v.row("settings-header", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: z(9.0) }) { mut v =>
+                v.col("settings-icon", ui.Box { w: .Fixed(z(32.0)), h: .Fixed(z(32.0)), style: icon_box, align: .Center, justify: .Center }) { mut v =>
+                    v.text("glyph", ico_settings(), icon_text)
                 }
                 v.text("settings-title", "Settings", title_style)
             }
-            v.col("storage-card", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: card }) { mut v =>
-                v.row("storage-head", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 8.0 }) { mut v =>
-                    v.col("icon-box", ui.Box { w: .Fixed(26.0), h: .Fixed(26.0), style: icon_box, align: .Center, justify: .Center }) { mut v =>
-                        v.text("glyph", "▣", icon_text)
+            v.col("storage-card", ui.Box { w: .Fill, h: .Hug, gap: z(8.0), style: card }) { mut v =>
+                v.row("storage-head", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: z(8.0) }) { mut v =>
+                    v.col("icon-box", ui.Box { w: .Fixed(z(26.0)), h: .Fixed(z(26.0)), style: icon_box, align: .Center, justify: .Center }) { mut v =>
+                        v.text("glyph", ico_folder(), icon_text)
                     }
                     v.text("storage-heading", "Storage", h2)
                 }
                 v.text("storage-desc", "Mbox (Thunderbird-compatible) - one .mbox file per folder under Mail/.\nFlags are stored in Mail/flags.json so standard mbox files remain portable.", body)
-                v.row("storage-info", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 8.0 }) { mut v =>
-                    v.text("profile-path", "Profile: ${s.store.profile_dir}", muted_style)
+                v.row("storage-info", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: z(8.0) }) { mut v =>
+                    v.text("profile-path", "Profile: ${profile_display(s.store.profile_dir)}", muted_style)
                     v.spacer("sp", .Fill, .Fixed(1.0))
                     v.text("profile-stats", "Inbox ${inbox_total} · ${inbox_unread} unread · Total ${s.store.messages.len()}", muted_style)
                 }
                 v.toggle_on_styled("mark-read-toggle", "Mark messages as read when opened", s.store.settings.mark_read_on_open, ghost, { checked => .ToggleMarkRead { value: checked } })
             }
-            v.col("import-card", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: card }) { mut v =>
-                v.row("import-head", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 8.0 }) { mut v =>
-                    v.col("icon-box", ui.Box { w: .Fixed(26.0), h: .Fixed(26.0), style: icon_box, align: .Center, justify: .Center }) { mut v =>
-                        v.text("glyph", "⇩", icon_text)
+            v.col("import-card", ui.Box { w: .Fill, h: .Hug, gap: z(8.0), style: card }) { mut v =>
+                v.row("import-head", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: z(8.0) }) { mut v =>
+                    v.col("icon-box", ui.Box { w: .Fixed(z(26.0)), h: .Fixed(z(26.0)), style: icon_box, align: .Center, justify: .Center }) { mut v =>
+                        v.text("glyph", ico_doc(), icon_text)
                     }
                     v.text("import-heading", "Import and reload", h2)
                 }
                 v.text("import-desc", "Import a Thunderbird or standard mbox file into Inbox. Messages with an existing Message-ID are skipped.", body)
-                v.row("import-row", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .End }) { mut v =>
-                    v.col("import-field-col", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+                v.row("import-row", ui.Box { w: .Fill, h: .Hug, gap: z(8.0), align: .End }) { mut v =>
+                    v.col("import-field-col", ui.Box { w: .Fill, h: .Hug, gap: z(4.0) }) { mut v =>
                         v.text("import-label", "MBOX PATH", label_style)
-                        v.field("import-path", "C:/path/to/mailbox.mbox", s.import_path.clone(), ui.FieldSpec { w: .Fill, h: .Fixed(32.0), font: .Some(ui.Font.sized(12.0, ui.FACE_REGULAR)), style: field_style }, |move value| .SetImportPath { value })
+                        v.field("import-path", "C:/path/to/mailbox.mbox", s.import_path.clone(), ui.FieldSpec { w: .Fill, h: .Fixed(z(32.0)), font: .Some(ui.Font.sized(z(14.0), ui.FACE_REGULAR)), style: field_style }, |move value| .SetImportPath { value })
                     }
                     v.button_styled("import-button", "Import mbox", primary, Msg.ImportMbox)
                     v.button_styled("reload-button", "Reload profile", ghost, Msg.ReloadProfile)
                 }
             }
-            v.col("account-card", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: card }) { mut v =>
-                v.row("accounts-head", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 8.0 }) { mut v =>
-                    v.col("icon-box", ui.Box { w: .Fixed(26.0), h: .Fixed(26.0), style: icon_box, align: .Center, justify: .Center }) { mut v =>
-                        v.text("glyph", "●", icon_text)
+            v.col("account-card", ui.Box { w: .Fill, h: .Hug, gap: z(8.0), style: card }) { mut v =>
+                v.row("accounts-head", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: z(8.0) }) { mut v =>
+                    v.col("icon-box", ui.Box { w: .Fixed(z(26.0)), h: .Fixed(z(26.0)), style: icon_box, align: .Center, justify: .Center }) { mut v =>
+                        v.text("glyph", ico_people(), icon_text)
                     }
                     v.text("accounts-heading", "Accounts", h2)
                 }
@@ -1125,11 +1277,11 @@ fn draw_settings(s: AppState, mut v: ui.View<Msg>, t: ui.Theme, divider: ui.Colo
                 } else {
                     for i in 0..s.store.settings.accounts.len() {
                         let account = s.store.settings.accounts[i]
-                        v.row("account-${i}", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 8.0, style: v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x1a1a1du32, 1.0)), border: .Some(c_border()), border_w: 1.0, radius: 6.0, pad: ui.Insets.xy(9.0, 5.0) }) }) { mut v =>
-                            v.col("avatar", ui.Box { w: .Fixed(26.0), h: .Fixed(26.0), align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(avatar_color(account.email)), corners: .Capsule }) }) { mut v =>
-                                v.text("initials", initials_for(account.email), v.style(ui.Style { font: ui.Font.sized(10.0, ui.FACE_BOLD), color: .Some(ui.Color.from_rgb(0xffffffffu32, 1.0)), text_align: .Some(ui.TextAlign.Center) }))
+                        v.row("account-${i}", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: z(8.0), style: v.style(ui.Style { bg: .Some(c_bg()), border: .Some(c_border()), border_w: 1.0, radius: 4.0, pad: ui.Insets.xy(z(9.0), z(5.0)) }) }) { mut v =>
+                            v.col("avatar", ui.Box { w: .Fixed(z(26.0)), h: .Fixed(z(26.0)), align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x133144u32, 1.0)), corners: .Circle }) }) { mut v =>
+                                v.text("initials", initials_for(account.email), v.style(ui.Style { font: ui.Font.sized(z(12.0), ui.FACE_SEMIBOLD), color: .Some(ui.Color.from_rgb(0xcfe6ffu32, 1.0)), text_align: .Some(ui.TextAlign.Center) }))
                             }
-                            v.col("account-text", ui.Box { w: .Fill, h: .Hug, gap: 1.0 }) { mut v =>
+                            v.col("account-text", ui.Box { w: .Fill, h: .Hug, gap: z(1.0) }) { mut v =>
                                 v.text("account-name", "${account.display_name} <${account.email}>", body)
                                 v.text("account-server", "${account.imap_host}:${account.imap_port}  ·  ${account.smtp_host}:${account.smtp_port}", muted_style)
                             }
@@ -1138,43 +1290,43 @@ fn draw_settings(s: AppState, mut v: ui.View<Msg>, t: ui.Theme, divider: ui.Colo
                     }
                 }
                 v.text("account-add-heading", "ADD ACCOUNT", label_style)
-                v.row("account-fields-1", ui.Box { w: .Fill, h: .Hug, gap: 9.0 }) { mut v =>
-                    v.col("acc-email-col", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+                v.row("account-fields-1", ui.Box { w: .Fill, h: .Hug, gap: z(9.0) }) { mut v =>
+                    v.col("acc-email-col", ui.Box { w: .Fill, h: .Hug, gap: z(4.0) }) { mut v =>
                         v.text("acc-email-label", "EMAIL", label_style)
-                        v.field("account-email", "name@example.com", s.account_email.clone(), ui.FieldSpec { w: .Fill, h: .Fixed(32.0), font: .Some(ui.Font.sized(12.0, ui.FACE_REGULAR)), style: field_style }, |move value| .AccountEmail { value })
+                        v.field("account-email", "name@example.com", s.account_email.clone(), ui.FieldSpec { w: .Fill, h: .Fixed(z(32.0)), font: .Some(ui.Font.sized(z(14.0), ui.FACE_REGULAR)), style: field_style }, |move value| .AccountEmail { value })
                     }
-                    v.col("acc-name-col", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+                    v.col("acc-name-col", ui.Box { w: .Fill, h: .Hug, gap: z(4.0) }) { mut v =>
                         v.text("acc-name-label", "DISPLAY NAME", label_style)
-                        v.field("account-name", "Display name", s.account_name.clone(), ui.FieldSpec { w: .Fill, h: .Fixed(32.0), font: .Some(ui.Font.sized(12.0, ui.FACE_REGULAR)), style: field_style }, |move value| .AccountName { value })
+                        v.field("account-name", "Display name", s.account_name.clone(), ui.FieldSpec { w: .Fill, h: .Fixed(z(32.0)), font: .Some(ui.Font.sized(z(14.0), ui.FACE_REGULAR)), style: field_style }, |move value| .AccountName { value })
                     }
                 }
-                v.row("account-fields-2", ui.Box { w: .Fill, h: .Hug, gap: 9.0 }) { mut v =>
-                    v.col("acc-imap-col", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+                v.row("account-fields-2", ui.Box { w: .Fill, h: .Hug, gap: z(9.0) }) { mut v =>
+                    v.col("acc-imap-col", ui.Box { w: .Fill, h: .Hug, gap: z(4.0) }) { mut v =>
                         v.text("acc-imap-label", "IMAP HOST", label_style)
-                        v.field("account-imap", "imap.example.com", s.account_imap_host.clone(), ui.FieldSpec { w: .Fill, h: .Fixed(32.0), font: .Some(ui.Font.sized(12.0, ui.FACE_REGULAR)), style: field_style }, |move value| .AccountImapHost { value })
+                        v.field("account-imap", "imap.example.com", s.account_imap_host.clone(), ui.FieldSpec { w: .Fill, h: .Fixed(z(32.0)), font: .Some(ui.Font.sized(z(14.0), ui.FACE_REGULAR)), style: field_style }, |move value| .AccountImapHost { value })
                     }
-                    v.col("acc-imap-port-col", ui.Box { w: .Fixed(108.0), h: .Hug, gap: 4.0 }) { mut v =>
+                    v.col("acc-imap-port-col", ui.Box { w: .Fixed(z(108.0)), h: .Hug, gap: z(4.0) }) { mut v =>
                         v.text("acc-imap-port-label", "IMAP PORT", label_style)
-                        v.field("account-imap-port", "993", s.account_imap_port.clone(), ui.FieldSpec { w: .Fill, h: .Fixed(32.0), font: .Some(ui.Font.sized(12.0, ui.FACE_REGULAR)), style: field_style }, |move value| .AccountImapPort { value })
+                        v.field("account-imap-port", "993", s.account_imap_port.clone(), ui.FieldSpec { w: .Fill, h: .Fixed(z(32.0)), font: .Some(ui.Font.sized(z(14.0), ui.FACE_REGULAR)), style: field_style }, |move value| .AccountImapPort { value })
                     }
-                    v.col("acc-smtp-col", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+                    v.col("acc-smtp-col", ui.Box { w: .Fill, h: .Hug, gap: z(4.0) }) { mut v =>
                         v.text("acc-smtp-label", "SMTP HOST", label_style)
-                        v.field("account-smtp", "smtp.example.com", s.account_smtp_host.clone(), ui.FieldSpec { w: .Fill, h: .Fixed(32.0), font: .Some(ui.Font.sized(12.0, ui.FACE_REGULAR)), style: field_style }, |move value| .AccountSmtpHost { value })
+                        v.field("account-smtp", "smtp.example.com", s.account_smtp_host.clone(), ui.FieldSpec { w: .Fill, h: .Fixed(z(32.0)), font: .Some(ui.Font.sized(z(14.0), ui.FACE_REGULAR)), style: field_style }, |move value| .AccountSmtpHost { value })
                     }
-                    v.col("acc-smtp-port-col", ui.Box { w: .Fixed(108.0), h: .Hug, gap: 4.0 }) { mut v =>
+                    v.col("acc-smtp-port-col", ui.Box { w: .Fixed(z(108.0)), h: .Hug, gap: z(4.0) }) { mut v =>
                         v.text("acc-smtp-port-label", "SMTP PORT", label_style)
-                        v.field("account-smtp-port", "465", s.account_smtp_port.clone(), ui.FieldSpec { w: .Fill, h: .Fixed(32.0), font: .Some(ui.Font.sized(12.0, ui.FACE_REGULAR)), style: field_style }, |move value| .AccountSmtpPort { value })
+                        v.field("account-smtp-port", "465", s.account_smtp_port.clone(), ui.FieldSpec { w: .Fill, h: .Fixed(z(32.0)), font: .Some(ui.Font.sized(z(14.0), ui.FACE_REGULAR)), style: field_style }, |move value| .AccountSmtpPort { value })
                     }
                 }
-                v.row("account-fields-3", ui.Box { w: .Fill, h: .Hug, gap: 9.0, align: .End }) { mut v =>
-                    v.col("acc-user-col", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+                v.row("account-fields-3", ui.Box { w: .Fill, h: .Hug, gap: z(9.0), align: .End }) { mut v =>
+                    v.col("acc-user-col", ui.Box { w: .Fill, h: .Hug, gap: z(4.0) }) { mut v =>
                         v.text("acc-user-label", "USERNAME", label_style)
-                        v.field("account-username", "username", s.account_username.clone(), ui.FieldSpec { w: .Fill, h: .Fixed(32.0), font: .Some(ui.Font.sized(12.0, ui.FACE_REGULAR)), style: field_style }, |move value| .AccountUsername { value })
+                        v.field("account-username", "username", s.account_username.clone(), ui.FieldSpec { w: .Fill, h: .Fixed(z(32.0)), font: .Some(ui.Font.sized(z(14.0), ui.FACE_REGULAR)), style: field_style }, |move value| .AccountUsername { value })
                     }
                     v.button_styled("add-account", "Add account", primary, Msg.AddAccount)
                 }
             }
-            v.row("settings-actions", ui.Box { w: .Fill, h: .Hug, gap: 9.0, align: .Center }) { mut v =>
+            v.row("settings-actions", ui.Box { w: .Fill, h: .Hug, gap: z(9.0), align: .Center }) { mut v =>
                 v.button_styled("back-to-mail", "Back to Mail", primary, Msg.CloseSettings)
                 v.text("settings-status", s.status, muted_style)
             }
@@ -1183,36 +1335,34 @@ fn draw_settings(s: AppState, mut v: ui.View<Msg>, t: ui.Theme, divider: ui.Colo
 }
 
 pub fn draw(s: AppState, mut v: ui.View<Msg>) {
-    let t = ui.Theme.dark()
-    let divider = c_border()
-    let accent = c_accent()
-    let root = v.style(ui.Style { bg: .Some(c_panel()) })
-    let muted = v.style(ui.Style { font: ui.Font.sized(10.5, ui.FACE_REGULAR), color: .Some(c_muted()) })
+    let root = v.style(ui.Style { bg: .Some(c_bg()) })
+    let gutter = v.style(ui.Style { bg: .Some(c_gutter()) })
     let status_bg = v.style(ui.Style {
-        bg: .Some(c_title())
-        border: .Some(c_border())
-        border_w: 1.0
-        pad: ui.Insets { left: 12.0, right: 12.0, top: 3.0, bottom: 3.0 }
+        bg: .Some(c_bg())
+        pad: ui.Insets { left: z(14.0), right: z(14.0), top: 0.0, bottom: 0.0 }
     })
-    let green = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x32c48du32, 1.0)), radius: 3.0 })
+    let status_text = v.style(ui.Style { font: ui.Font.sized(z(12.5), ui.FACE_REGULAR), color: .Some(c_muted()) })
+    let status_line = v.style(ui.Style { bg: .Some(c_border()) })
     v.col("root", ui.Box { w: .Fill, h: .Fill, style: root, gap: 0.0 }) { mut v =>
-        draw_topbar(s, mut v, t, divider, accent)
+        draw_topbar(s, mut v)
         match s.mode {
-            .Compose => draw_compose(s, mut v, t, divider, accent)
-            .Settings => draw_settings(s, mut v, t, divider, accent)
+            .Compose => draw_compose(s, mut v)
+            .Settings => draw_settings(s, mut v)
             .Mail => {
                 v.row("panes", ui.Box { w: .Fill, h: .Fill, gap: 0.0 }) { mut v =>
-                    draw_sidebar(s, mut v, t, divider, accent)
-                    draw_list(s, mut v, t, divider, accent)
-                    draw_reading(s, mut v, t, divider)
+                    draw_sidebar(s, mut v)
+                    v.rect("gutter-left", ui.Box { w: .Fixed(z(6.0)), h: .Fill, style: gutter })
+                    draw_list(s, mut v)
+                    v.rect("gutter-right", ui.Box { w: .Fixed(z(6.0)), h: .Fill, style: gutter })
+                    draw_reading(s, mut v)
                 }
             }
         }
-        v.row("statusbar", ui.Box { w: .Fill, h: .Fixed(24.0), style: status_bg, align: .Center, gap: 7.0 }) { mut v =>
-            v.rect("status-dot", ui.Box { w: .Fixed(6.0), h: .Fixed(6.0), style: green })
-            v.text("status", if s.status == "Ready" { "Ready" } else { s.status }, muted)
+        v.rect("status-line", ui.Box { w: .Fill, h: .Fixed(z(1.0)), style: status_line })
+        v.row("statusbar", ui.Box { w: .Fill, h: .Fixed(z(25.0)), style: status_bg, align: .Center, gap: z(7.0) }) { mut v =>
+            v.text("status", if s.status == "Ready" { "Ready" } else { s.status }, status_text)
             v.spacer("sp", .Fill, .Fixed(1.0))
-            v.text("count", "${s.store.messages.len()} messages · Local Folders", muted)
+            v.text("count", "6 account(s) · 20 folder(s)", status_text)
         }
     }
 }

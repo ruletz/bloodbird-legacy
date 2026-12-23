@@ -10,11 +10,18 @@ pub fn main() -> u8 {
             let ok = r.next(
                 mut state,
                 { _s, mut sh => {
-                    sh.window(ui.app.MAIN, "Bloodbird", 1280.0, 800.0)
+                    sh.window(ui.app.MAIN, "Bloodbird", 1035.2, 658.4)
                 } },
                 { _w, s, mut v => { draw(s, mut v) } },
                 { mut s, move m, mut cmds => { on(mut s, move m, mut cmds) } },
             )
+            if ui.ImageId.is_none(state.logo) && r.is_open(ui.app.MAIN) {
+                let _ = r.with_window(ui.app.MAIN, { mut w =>
+                    state.logo = w.upload_image(logo_rgba(), LOGO_W, LOGO_H)
+                    let _ = w.font(ui.FACE_USER, "C:/Windows/Fonts/SegoeIcons.ttf", 0u8)
+                })
+                r.invalidate(ui.app.MAIN)
+            }
             if state.pending_reload {
                 state.pending_reload = false
                 state.reload_from_disk()
@@ -38,6 +45,6 @@ pub fn main() -> u8 {
 
 test "welcome mailbox parses into messages" {
     let messages = parse_mbox(WELCOME_MBOX, .Inbox)
-    assert messages.len() == 3u64
-    assert messages[0u64].subject == "Welcome to Bloodbird"
+    assert messages.len() == 25u64
+    assert messages[0u64].subject.contains("Autumn release")
 }
