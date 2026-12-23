@@ -1,0 +1,11 @@
+namespace bloodbird
+
+/// Native Windows chrome helpers implemented in native/window_chrome.c.
+pub extern service WindowChrome {
+    fn attach() -> u64 = "bloodbird_attach"
+    fn minimize() -> u64 = "bloodbird_minimize"
+    fn toggle_maximize() -> u64 = "bloodbird_toggle_maximize"
+    fn close() -> u64 = "bloodbird_close"
+    fn is_maximized() -> u64 = "bloodbird_is_maximized"
+    fn drag() -> u64 = "bloodbird_drag"
+}

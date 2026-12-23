@@ -31,12 +31,16 @@ opening Settings and archiving a message on Windows 11.
 ## What works
 
 - **Native Blood GUI** - dark Thunderbird-style desktop shell built with
-  Blood's own GPU `ui` library: icon tab strip and search bar, mail toolbar
-  with Write and action icons, collapsible Local Folders pane, dense
-  From/Subject/Date message table with filter chips, dark reading pane with
-  action icons and sender avatar, and matching dark compose and settings views.
-  The Bloodbird logo is embedded as a GPU texture in the title strip.
-  No browser runtime, no Electron, no CLI/TUI frontend.
+  Blood's own GPU `ui` library: frameless custom title bar with the Bloodbird
+  logo, Mail/Address Book/Calendar/Tasks/Settings tabs, search field and
+  native-working minimize/maximize/close buttons; mail toolbar with Get
+  Messages, Write and action buttons; folder pane with Lucide icons; dense
+  From/Subject/Date table with unread dots, stars, filter chips and sort
+  header; reading pane with sender avatar, action row, image chip and body;
+  matching compose and settings views. Icons are embedded GPU textures
+  rasterized from the same Lucide icon set used by Rustbird Design, and the
+  logo is a small embedded texture. No browser runtime, no Electron, no
+  CLI/TUI frontend.
 - **Thunderbird-compatible local storage** — one standard `.mbox` file per
   folder under `Mail/` (`Inbox.mbox`, `Sent.mbox`, `Drafts.mbox`,
   `Archive.mbox`, `Trash.mbox`), written atomically with readable RFC 5322
@@ -104,6 +108,21 @@ blood build bloodbird.main -o bloodbird.exe
 Dependencies (`ui`, `ui.app` and their transitive Blood packages) are pinned
 in `package.lock` to the Blood 0.0.19 release.
 
+## Pixel comparison
+
+`scripts/pixel_compare.py` compares a candidate screenshot against a reference
+screenshot with pixel-level metrics (MAE, RMSE, exact match and within-channel
+tolerances) and can write a heatmap of mismatches:
+
+```powershell
+python scripts\pixel_compare.py REFERENCE.png docs\assets\showcase.png `
+  --ref-crop 160,0,1600,1018 --heatmap diff.png
+```
+
+Use the reference window crop that matches Bloodbird's frameless 1600x1018
+window; the script reports the actual measured difference instead of an
+estimated visual score.
+
 ## Layout
 
 | File | Purpose |
@@ -111,13 +130,18 @@ in `package.lock` to the Blood 0.0.19 release.
 | `src/main.blood` | GUI runner loop, persistence flush, profile import/reload hooks |
 | `src/app.blood` | Window state, messages, views and all Bloodbird UI drawing |
 | `src/logo_data.blood` | Embedded 64x64 RGBA logo texture generated from `bloodbird_logo.png` |
+| `src/icons_data.blood` | Lucide icon alpha masks + tinting/upload helpers |
+| `src/chrome.blood` | FFI binding for the native frameless window chrome |
+| `native/window_chrome.c` | Windows caption removal, resize/drag hit-testing and caption actions |
 | `src/mail.blood` | Folder kinds, flags, message and folder summary models |
 | `src/mbox.blood` | Thunderbird mbox parser/writer, header folding, status flag parsing |
 | `src/mime.blood` | RFC 2047 decoding, transfer encodings, multipart/HTML text extraction |
 | `src/profile.blood` | JSON settings/account schema and profile load/save |
 | `src/storage.blood` | MailStore load/persist, flag sidecar, folder queries, welcome mailbox |
 | `scripts/build.ps1` | test/check/build + GUI-subsystem PE marking |
+| `scripts/pixel_compare.py` | Pixel-level screenshot comparison metrics and heatmap |
 | `docs/assets/showcase.gif` | Animated showcase (980x624, 10 fps) |
+| `THIRD-PARTY-NOTICES.md` | Lucide icon license notice |
 | `docs/assets/showcase.mp4` | H.264 showcase recording with poster frame |
 
 ## Tests

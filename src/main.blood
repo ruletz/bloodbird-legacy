@@ -1,7 +1,7 @@
 namespace bloodbird
 
 pub fn main() -> u8 {
-    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, ui.WindowHost } {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, ui.WindowHost, WindowChrome } {
         let state = AppState.start()
         let r = ui.app.Runner.open<ui.app.Main, Msg>()
         defer r.close()
@@ -10,7 +10,7 @@ pub fn main() -> u8 {
             let ok = r.next(
                 mut state,
                 { _s, mut sh => {
-                    sh.window(ui.app.MAIN, "Bloodbird", 1035.2, 658.4)
+                    sh.window(ui.app.MAIN, "Bloodbird", 1280.0, 814.4)
                 } },
                 { _w, s, mut v => { draw(s, mut v) } },
                 { mut s, move m, mut cmds => { on(mut s, move m, mut cmds) } },
@@ -18,9 +18,15 @@ pub fn main() -> u8 {
             if ui.ImageId.is_none(state.logo) && r.is_open(ui.app.MAIN) {
                 let _ = r.with_window(ui.app.MAIN, { mut w =>
                     state.logo = w.upload_image(logo_rgba(), LOGO_W, LOGO_H)
-                    let _ = w.font(ui.FACE_USER, "C:/Windows/Fonts/SegoeIcons.ttf", 0u8)
+                    state.icons = upload_icons(mut w)
                 })
                 r.invalidate(ui.app.MAIN)
+            }
+            if !state.chrome_ready && r.is_open(ui.app.MAIN) {
+                if WindowChrome.attach() == 1u64 {
+                    state.chrome_ready = true
+                    r.invalidate(ui.app.MAIN)
+                }
             }
             if state.pending_reload {
                 state.pending_reload = false
