@@ -1,0 +1,85 @@
+namespace bloodbird
+
+@derive(std.Json, Copy, Eq, Show)
+pub enum StorageFormat {
+    ParquetDuckDb,
+    Parquet,
+    Mbox,
+    Sqlite,
+    Folder,
+    Cas,
+}
+
+@derive(std.Json, Eq, Show)
+pub struct AccountConfig {
+    pub email: str = ""
+    pub display_name: str = ""
+    pub imap_host: str = ""
+    pub imap_port: u16 = 993u16
+    pub smtp_host: str = ""
+    pub smtp_port: u16 = 465u16
+    pub username: str = ""
+    pub password_env: str = ""
+}
+
+@derive(std.Json, Eq, Show)
+pub struct Settings {
+    pub storage_format: StorageFormat = .ParquetDuckDb
+    pub encrypt: bool = true
+    pub mark_read_on_open: bool = true
+    pub sync_interval_minutes: u64 = 10u64
+    pub show_all_accounts: bool = true
+    pub accounts: Vec<AccountConfig> = []
+}
+
+pub struct Profile {
+    pub path: str,
+    pub settings: Settings,
+}
+
+fn config_path(profile_dir: str) -> str {
+    std.path.join(profile_dir, "settings.json")
+}
+
+fn mail_dir(profile_dir: str) -> str {
+    std.path.join(profile_dir, "Mail")
+}
+
+pub fn Profile.load(profile_dir: str) -> Profile needs { std.sys.Fs } {
+    let raw = try { std.sys.Fs.read_text(config_path(profile_dir))? } catch {
+        std.sys.IoError { .. } => "",
+        Malformed { .. } => "",
+    }
+    let settings = if raw.len() > 0 {
+        try { std.json.decode<Settings>(raw)? } catch { std.json.Bad { .. } => Settings {} }
+    } else {
+        Settings {}
+    }
+    Profile { path: profile_dir.clone(), settings }
+}
+
+pub fn Profile.save(p: Profile) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let dir = mail_dir(p.path)
+    std.sys.Fs.make_dir_all(dir)?
+    let encoded = std.json.encode(p.settings)
+    std.sys.write_text(config_path(p.path), encoded)?
+}
+
+pub fn Profile.mail_root(p: Profile) -> str {
+    mail_dir(p.path)
+}
+
+test "settings JSON roundtrips account configuration" {
+    let settings = Settings {
+        storage_format: .Mbox
+        encrypt: false
+        accounts: [AccountConfig { email: "alice@example.com", imap_host: "imap.example.com", username: "alice" }]
+    }
+    let encoded = std.json.encode(settings)
+    assert encoded.contains("alice@example.com")
+    let decoded = try { std.json.decode<Settings>(encoded)? } catch { std.json.Bad { .. } => Settings {} }
+    assert decoded.storage_format is .Mbox
+    assert !decoded.encrypt
+    assert decoded.accounts.len() == 1u64
+    assert decoded.accounts[0u64].imap_host == "imap.example.com"
+}

@@ -1,0 +1,201 @@
+namespace bloodbird
+
+fn line_end(text: str, from: u64) -> u64 {
+    try { text.find_from("\n", from)? } catch { NotFound {} => text.len() }
+}
+
+fn without_cr(text: str, start: u64, end: u64) -> str {
+    if end > start && text.byte(end - 1) == 13u8 {
+        text[start..end - 1]
+    } else {
+        text[start..end]
+    }
+}
+
+fn append_header(mut headers: Vec<Header>, name: str, value: str) {
+    if name.len() == 0 {
+        return
+    }
+    headers.push(Header { name: name.clone(), value: value.clone() })
+}
+
+fn parse_headers(raw: str) -> (Vec<Header>, u64) {
+    let headers: Vec<Header> = []
+    let pos: u64 = 0
+    let body_start: u64 = raw.len()
+    let name: str = ""
+    let value: str = ""
+    while pos <= raw.len() {
+        let end = line_end(raw, pos)
+        let line = without_cr(raw, pos, end)
+        if line.len() == 0 {
+            if name.len() > 0 {
+                append_header(mut headers, name, value)
+            }
+            let next = if end < raw.len() { end + 1 } else { end }
+            body_start = next
+            break
+        }
+        if line.starts_with(" ") || line.starts_with("\t") {
+            if name.len() > 0 {
+                value.push(" ")
+                value.push(line.trim())
+            }
+        } else {
+            if name.len() > 0 {
+                append_header(mut headers, name, value)
+            }
+            let colon = try { line.find(":")? } catch { NotFound {} => line.len() }
+            if colon < line.len() {
+                name = line[0..colon].trim()
+                value = line[colon + 1..line.len()].trim()
+            } else {
+                name = ""
+                value = ""
+            }
+        }
+        if end >= raw.len() {
+            if name.len() > 0 {
+                append_header(mut headers, name, value)
+            }
+            break
+        }
+        pos = end + 1
+    }
+    (headers, body_start)
+}
+
+fn header_value(headers: [Header], key: str) -> str {
+    for h in headers {
+        if std.text.eq_ignore_ascii_case(h.name, key) {
+            return h.value.clone()
+        }
+    }
+    ""
+}
+
+fn parse_message(raw: str, folder: str, index: u64) -> MailMessage {
+    let (headers, body_start) = parse_headers(raw)
+    let body = if body_start < raw.len() {
+        raw[body_start..raw.len()].trim()
+    } else {
+        ""
+    }
+    let id = "msg-${index}"
+    MailMessage {
+        id
+        folder: folder.clone()
+        from: header_value(headers, "From")
+        to: header_value(headers, "To")
+        subject: header_value(headers, "Subject")
+        date_header: header_value(headers, "Date")
+        body
+        raw: raw.clone()
+        flags: Flags.none()
+        timestamp: 0
+    }
+}
+
+/// Split a Thunderbird-style mbox into raw RFC 5322 messages. `From ` separator
+/// lines are removed, CRLF is normalized to LF, and `>From ` body escaping is undone.
+pub fn split_mbox_messages(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let current: str = ""
+    let in_message = false
+    let previous_blank = true
+    let pos: u64 = 0
+    while pos <= text.len() {
+        let end = line_end(text, pos)
+        let line = without_cr(text, pos, end)
+        let is_separator = line.starts_with("From ") && (!in_message || previous_blank)
+        if is_separator {
+            if in_message && current.len() > 0 {
+                out.push(current.clone())
+            }
+            current = ""
+            in_message = true
+        } else if in_message {
+            if current.len() > 0 {
+                current.push("\n")
+            }
+            if line.starts_with(">From ") {
+                current.push(line[1..line.len()])
+            } else {
+                current.push(line)
+            }
+        }
+        if end >= text.len() {
+            break
+        }
+        previous_blank = line.len() == 0
+        pos = end + 1
+    }
+    if in_message && current.len() > 0 {
+        out.push(current)
+    }
+    out
+}
+
+pub fn parse_mbox(text: str, folder: str) -> Vec<MailMessage> {
+    let messages: Vec<MailMessage> = []
+    let raws = split_mbox_messages(text)
+    let i: u64 = 0
+    for raw in raws {
+        messages.push(parse_message(raw, folder, i))
+        i += 1
+    }
+    messages
+}
+
+fn escape_from_lines(raw: str, mut out: str) {
+    for line in raw.lines() {
+        if line.starts_with("From ") {
+            out.push(">")
+        }
+        out.push(line)
+        out.push("\n")
+    }
+}
+
+/// Export messages as a plain Thunderbird-readable mbox.
+pub fn write_mbox(messages: [MailMessage]) -> str {
+    let out: str = ""
+    for m in messages {
+        out.push("From - Thu Jan  1 00:00:00 1970\n")
+        escape_from_lines(m.raw, mut out)
+        out.push("\n")
+    }
+    out
+}
+
+pub fn folder_summary(messages: [MailMessage], folder: str) -> FolderSummary {
+    let unread: u64 = 0
+    for m in messages {
+        if m.flags.is_unread() {
+            unread += 1
+        }
+    }
+    FolderSummary { name: folder.clone(), total: messages.len(), unread }
+}
+
+test "mbox parses folded headers, bodies and separators" {
+    let mbox = "From alice@example.com Mon Jan  1 00:00:00 2024\nFrom: Alice <alice@example.com>\nTo: Bob <bob@example.com>\nSubject: Hello\n folded subject\nDate: Mon, 1 Jan 2024 00:00:00 +0000\n\nLine one\n>From escaped body\n\nFrom bob@example.com Tue Jan  2 00:00:00 2024\nFrom: Bob <bob@example.com>\nTo: Alice <alice@example.com>\nSubject: Re: Hello\n\nSecond body\n"
+    let messages = parse_mbox(mbox, "Inbox")
+    assert messages.len() == 2u64
+    assert messages[0u64].from == "Alice <alice@example.com>"
+    assert messages[0u64].subject == "Hello folded subject"
+    assert messages[0u64].body == "Line one\nFrom escaped body"
+    assert messages[1u64].subject == "Re: Hello"
+    let summary = folder_summary(messages, "Inbox")
+    assert summary.total == 2u64 && summary.unread == 2u64
+}
+
+test "mbox export re-escapes From lines and roundtrips" {
+    let original = "From - Thu Jan  1 00:00:00 1970\nFrom: Alice <alice@example.com>\nSubject: Test\n\nBody\nFrom body line\n\n"
+    let parsed = parse_mbox(original, "Inbox")
+    let exported = write_mbox(parsed)
+    let reparsed = parse_mbox(exported, "Inbox")
+    assert reparsed.len() == 1u64
+    assert reparsed[0u64].subject == "Test"
+    assert reparsed[0u64].body == "Body\nFrom body line"
+}

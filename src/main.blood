@@ -1,0 +1,14 @@
+namespace bloodbird
+
+pub fn main() -> u8 {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, ui.WindowHost } {
+        let state = AppState.load()
+        ui.app.run("Bloodbird", 1280.0, 800.0, move state, draw, on)
+    }
+}
+
+test "demo mailbox parses into messages" {
+    let state = AppState.demo()
+    assert state.messages.len() == 3u64
+    assert state.messages[0u64].subject == "Welcome to Bloodbird"
+}

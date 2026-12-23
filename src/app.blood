@@ -1,0 +1,277 @@
+namespace bloodbird
+
+const DEMO_MAIL: str = "From alice@example.com Mon Jan  1 00:00:00 2024\nFrom: Alice <alice@example.com>\nTo: You <you@example.com>\nSubject: Welcome to Bloodbird\nDate: Mon, 1 Jan 2024 09:00:00 +0000\n\nWelcome to Bloodbird, a native mail app written in Blood.\n\nThis first milestone parses Thunderbird-style mbox mail and presents the classic three-pane mail layout: folders, message list and reading pane.\n\nFrom: body lines are escaped safely on export.\n\nFrom bob@example.com Tue Jan  2 00:00:00 2024\nFrom: Bob <bob@example.com>\nTo: You <you@example.com>\nSubject: Design parity notes\nDate: Tue, 2 Jan 2024 10:30:00 +0000\n\nThe desktop shell uses Blood's native GPU UI toolkit.\n\nNext milestones: MIME and attachments, IMAP/POP3/SMTP sync, local SQLite/Parquet/Mbox stores, encryption, contacts, calendar and compose.\n\nFrom carol@example.com Wed Jan  3 00:00:00 2024\nFrom: Carol <carol@example.com>\nTo: You <you@example.com>\nSubject: Folder and message list\nDate: Wed, 3 Jan 2024 14:15:00 +0000\n\nClick a message row to update the reading pane. Flag changes are applied to the in-memory mailbox model for now and will persist in the storage layer next.\n"
+
+@derive(Copy, Eq)
+pub enum Msg {
+    Select(u64)
+    ToggleRead
+    ToggleFlag
+    Quit
+}
+
+pub struct AppState {
+    pub folder: str = "Inbox"
+    pub messages: Vec<MailMessage> = []
+    pub selected: u64 = 0u64
+    pub status: str = "Ready"
+}
+
+pub fn AppState.demo() -> AppState {
+    AppState { messages: parse_mbox(DEMO_MAIL, "Inbox") }
+}
+
+pub fn AppState.load() -> AppState needs { std.sys.Env, std.sys.Fs } {
+    let configured = std.sys.Env.var("BLOODBIRD_MBOX") ?? ""
+    let exists = try { std.sys.Fs.exists(configured)? } catch { std.sys.IoError { .. } => false }
+    if configured.len() > 0 && exists {
+        let text = try { std.sys.Fs.read_text(configured)? } catch {
+            std.sys.IoError { .. } => "",
+            Malformed { .. } => "",
+        }
+        if text.len() > 0 {
+            return AppState {
+                folder: "Inbox"
+                messages: parse_mbox(text, "Inbox")
+                selected: 0u64
+                status: "Loaded ${configured}"
+            }
+        }
+    }
+    AppState { messages: parse_mbox(DEMO_MAIL, "Inbox") }
+}
+
+fn count_unread(messages: [MailMessage]) -> u64 {
+    let n: u64 = 0
+    for m in messages {
+        if m.flags.is_unread() {
+            n += 1
+        }
+    }
+    n
+}
+
+fn sidebar_row<Msg>(mut v: ui.View<Msg>, key: str, label: str, active: bool, t: ui.Theme) {
+    let bg = if active { ui.Color.from_rgb(0xdfe8f6u32, 1.0) } else { ui.Color.from_rgb(0xedf0f4u32, 1.0) }
+    let hover = ui.Color.from_rgb(0xd7e2f2u32, 1.0)
+    let st = v.style(ui.Style {
+        bg: .Some(bg)
+        hover_bg: .Some(hover)
+        radius: 5.0
+        pad: ui.Insets.xy(10.0, 7.0)
+        font: ui.Font.sized(13.0, if active { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR })
+        color: .Some(t.text)
+    })
+    v.text(key, label, st)
+}
+
+fn draw(s: AppState, mut v: ui.View<Msg>) {
+    let t = ui.Theme.light()
+    let accent = ui.Color.from_rgb(0x1f6febu32, 1.0)
+    let side_bg = ui.Color.from_rgb(0xedf0f4u32, 1.0)
+    let list_bg = ui.Color.from_rgb(0xffffffu32, 1.0)
+    let reading_bg = ui.Color.from_rgb(0xfbfbfcu32, 1.0)
+    let divider = ui.Color.from_rgb(0xd8dce3u32, 1.0)
+    let selected_bg = ui.Color.from_rgb(0xdce9ffu32, 1.0)
+    let hover_bg = ui.Color.from_rgb(0xf0f4fbu32, 1.0)
+
+    let root = v.style(ui.Style { bg: .Some(reading_bg) })
+    let top = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(0xf3f5f8u32, 1.0))
+        border: .Some(divider)
+        pad: ui.Insets.xy(14.0, 8.0)
+    })
+    let side = v.style(ui.Style {
+        bg: .Some(side_bg)
+        border: .Some(divider)
+        pad: ui.Insets.all(10.0)
+    })
+    let list = v.style(ui.Style {
+        bg: .Some(list_bg)
+        border: .Some(divider)
+    })
+    let reading = v.style(ui.Style {
+        bg: .Some(reading_bg)
+        pad: ui.Insets.all(24.0)
+    })
+    let app_title = v.style(ui.Style {
+        font: ui.Font.sized(17.0, ui.FACE_SEMIBOLD)
+        color: .Some(t.text)
+    })
+    let section = v.style(ui.Style {
+        font: ui.Font.sized(11.0, ui.FACE_BOLD)
+        color: .Some(t.subtle)
+    })
+    let list_title = v.style(ui.Style {
+        font: ui.Font.sized(15.0, ui.FACE_SEMIBOLD)
+        color: .Some(t.text)
+        pad: ui.Insets.xy(14.0, 12.0)
+    })
+    let sender_style = v.style(ui.Style {
+        font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD)
+        color: .Some(t.text)
+    })
+    let subject_style = v.style(ui.Style {
+        font: ui.Font.sized(13.0, ui.FACE_REGULAR)
+        color: .Some(t.text)
+    })
+    let preview_style = v.style(ui.Style {
+        font: ui.Font.sized(12.0, ui.FACE_REGULAR)
+        color: .Some(t.muted)
+    })
+    let muted = v.style(ui.Style {
+        font: ui.Font.sized(12.0, ui.FACE_REGULAR)
+        color: .Some(t.muted)
+    })
+    let read_title = v.style(ui.Style {
+        font: ui.Font.sized(22.0, ui.FACE_SEMIBOLD)
+        color: .Some(t.text)
+    })
+    let read_from = v.style(ui.Style {
+        font: ui.Font.sized(13.0, ui.FACE_MEDIUM)
+        color: .Some(t.text)
+    })
+    let read_body = v.style(ui.Style {
+        font: ui.Font.sized(14.0, ui.FACE_REGULAR)
+        color: .Some(t.text)
+    })
+    let button_style = v.style(ui.Style {
+        bg: .Some(accent)
+        hover_bg: .Some(ui.Color.from_rgb(0x1a5fd0u32, 1.0))
+        color: .Some(ui.Color.from_rgb(0xffffffffu32, 1.0))
+        radius: 6.0
+        pad: ui.Insets.xy(12.0, 6.0)
+        font: ui.Font.sized(12.0, ui.FACE_SEMIBOLD)
+    })
+    let ghost_style = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(0xffffffu32, 1.0))
+        hover_bg: .Some(ui.Color.from_rgb(0xeef2f8u32, 1.0))
+        border: .Some(divider)
+        border_w: 1.0
+        color: .Some(t.text)
+        radius: 6.0
+        pad: ui.Insets.xy(10.0, 6.0)
+        font: ui.Font.sized(12.0, ui.FACE_MEDIUM)
+    })
+    let unread = count_unread(s.messages)
+
+    v.col("root", ui.Box { w: .Fill, h: .Fill, style: root, gap: 0.0 }) { mut v =>
+        v.row("topbar", ui.Box { w: .Fill, h: .Fixed(48.0), style: top, align: .Center, gap: 10.0 }) { mut v =>
+            v.text("brand", "Bloodbird", app_title)
+            v.spacer("grow", .Fill, .Fixed(1.0))
+            v.button_styled("mark-read", if s.selected < s.messages.len() && s.messages[s.selected].flags.is_unread() { "Mark read" } else { "Mark unread" }, ghost_style, Msg.ToggleRead)
+            v.button_styled("star", "Star", ghost_style, Msg.ToggleFlag)
+            v.button_styled("quit", "Quit", ghost_style, Msg.Quit)
+        }
+        v.row("panes", ui.Box { w: .Fill, h: .Fill, gap: 0.0 }) { mut v =>
+            v.col("folders", ui.Box { w: .Fixed(220.0), h: .Fill, style: side, gap: 3.0 }) { mut v =>
+                v.text("folders-title", "FOLDERS", section)
+                sidebar_row(mut v, "inbox", "Inbox  (${unread} unread)", true, t)
+                sidebar_row(mut v, "sent", "Sent", false, t)
+                sidebar_row(mut v, "drafts", "Drafts", false, t)
+                sidebar_row(mut v, "archive", "Archive", false, t)
+                sidebar_row(mut v, "trash", "Trash", false, t)
+                v.spacer("side-grow", .Fill, .Fill)
+                v.text("storage", "Mbox storage • local profile", muted)
+            }
+            v.col("list", ui.Box { w: .Fixed(520.0), h: .Fill, style: list }) { mut v =>
+                v.text("list-title", "Inbox", list_title)
+                v.scroll("messages", ui.Box { w: .Fill, h: .Fill, gap: 0.0 }) { mut v =>
+                    if s.messages.len() == 0 {
+                        v.col("empty-list", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                            v.text("empty-list-text", "No messages", muted)
+                        }
+                    }
+                    for i in 0..s.messages.len() {
+                        let m = s.messages[i]
+                        let is_selected = i == s.selected
+                        let row_style = v.style(ui.Style {
+                            bg: .Some(if is_selected { selected_bg } else { list_bg })
+                            hover_bg: .Some(hover_bg)
+                            pad: ui.Insets.xy(14.0, 9.0)
+                        })
+                        v.row("row-${i}", ui.Box { w: .Fill, h: .Fixed(66.0), style: row_style, gap: 10.0, align: .Center }) { mut v =>
+                            v.on_click(Msg.Select(i))
+                            v.rect("dot", ui.Box {
+                                w: .Fixed(8.0)
+                                h: .Fixed(8.0)
+                                style: v.style(ui.Style {
+                                    bg: .Some(if m.flags.is_unread() { accent } else { ui.Color.from_rgb(0xffffffu32, 0.0) })
+                                    radius: 4.0
+                                })
+                            })
+                            v.col("row-body", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+                                v.row("from-date", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 8.0 }) { mut v =>
+                                    v.text("from", m.from, if m.flags.is_unread() { sender_style } else { subject_style })
+                                    v.spacer("sp", .Fill, .Fixed(1.0))
+                                    v.text("date", m.date_header, muted)
+                                }
+                                v.text("subject", m.subject, if m.flags.is_unread() { sender_style } else { subject_style })
+                                v.text("preview", m.preview(), preview_style)
+                            }
+                        }
+                    }
+                }
+            }
+            v.col("reading", ui.Box { w: .Fill, h: .Fill, style: reading, gap: 12.0 }) { mut v =>
+                if s.selected < s.messages.len() {
+                    let m = s.messages[s.selected]
+                    v.text("read-subject", m.subject, read_title)
+                    v.row("read-meta", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 8.0 }) { mut v =>
+                        v.text("read-from", "From: ${m.from}", read_from)
+                        v.spacer("sp", .Fill, .Fixed(1.0))
+                        v.text("read-date", m.date_header, muted)
+                    }
+                    v.text("read-to", "To: ${m.to}", muted)
+                    v.rect("divider", ui.Box { w: .Fill, h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(divider) }) })
+                    v.scroll("read-scroll", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                        v.text("read-body", m.body, read_body)
+                    }
+                } else {
+                    v.text("no-selection", "Select a message", muted)
+                }
+            }
+        }
+        v.row("statusbar", ui.Box {
+            w: .Fill
+            h: .Fixed(26.0)
+            style: v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0xf3f5f8u32, 1.0)), border: .Some(divider), pad: ui.Insets.xy(12.0, 4.0) })
+            align: .Center
+            gap: 12.0
+        }) { mut v =>
+            v.text("status", s.status, muted)
+            v.spacer("sp", .Fill, .Fixed(1.0))
+            v.text("count", "${s.messages.len()} messages • ${unread} unread", muted)
+        }
+    }
+}
+
+fn on(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    match move msg {
+        .Select(i) => {
+            if i < s.messages.len() {
+                s.selected = i
+                s.status = "Selected message ${i + 1u64}"
+            }
+        }
+        .ToggleRead => {
+            if s.selected < s.messages.len() {
+                let current = s.messages[s.selected].flags
+                let next = current.with_seen(current.is_unread())
+                s.messages[s.selected].flags = next
+                s.status = if next.seen { "Marked read" } else { "Marked unread" }
+            }
+        }
+        .ToggleFlag => {
+            if s.selected < s.messages.len() {
+                let current = s.messages[s.selected].flags
+                let next = current.with_flagged(!current.flagged)
+                s.messages[s.selected].flags = next
+                s.status = if next.flagged { "Starred" } else { "Unstarred" }
+            }
+        }
+        .Quit => cmds.quit()
+    }
+}
+
+

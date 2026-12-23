@@ -1,0 +1,78 @@
+namespace bloodbird
+
+@derive(Copy, Eq, Show)
+pub struct Flags {
+    seen: bool = false,
+    answered: bool = false,
+    flagged: bool = false,
+    deleted: bool = false,
+    draft: bool = false,
+    junk: bool = false,
+}
+
+pub fn Flags.none() -> Flags {
+    Flags {}
+}
+
+pub fn Flags.seen_only() -> Flags {
+    Flags { seen: true }
+}
+
+pub fn Flags.is_unread(f: Flags) -> bool {
+    !f.seen
+}
+
+pub fn Flags.with_seen(f: Flags, value: bool) -> Flags {
+    Flags { seen: value, ..f }
+}
+
+pub fn Flags.with_flagged(f: Flags, value: bool) -> Flags {
+    Flags { flagged: value, ..f }
+}
+
+@derive(Eq, Show)
+pub struct Header {
+    pub name: str,
+    pub value: str,
+}
+
+pub struct MailMessage {
+    pub id: str,
+    pub folder: str,
+    pub from: str,
+    pub to: str,
+    pub subject: str,
+    pub date_header: str,
+    pub body: str,
+    pub raw: str,
+    pub flags: Flags,
+    pub timestamp: i64 = 0,
+}
+
+pub fn MailMessage.unread(m: MailMessage) -> bool {
+    m.flags.is_unread()
+}
+
+pub fn MailMessage.preview(m: MailMessage) -> str {
+    let lines = m.body.lines()
+    if lines.len() > 0u64 {
+        lines[0u64].clone()
+    } else {
+        ""
+    }
+}
+
+pub struct FolderSummary {
+    pub name: str,
+    pub total: u64,
+    pub unread: u64,
+}
+
+test "flags default to unread and can be updated" {
+    let f = Flags.none()
+    assert f.is_unread()
+    let read = f.with_seen(true).with_flagged(true)
+    assert !read.is_unread()
+    assert read.flagged
+    assert read.seen
+}
